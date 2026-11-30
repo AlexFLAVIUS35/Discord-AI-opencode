@@ -6,6 +6,7 @@ import * as worktreeManager from './worktreeManager.js';
 import * as storage from './storageService.js';
 import * as memory from './memoryService.js';
 import * as personalityAgent from './personalityAgentService.js';
+import { refreshModelCatalog, resolveCatalogModel } from '../commands/model.js';
 import { SSEClient } from './sseClient.js';
 import { formatOutputForMobile } from '../utils/messageFormatter.js';
 import { sanitizeModelOutput } from '../utils/responseSanitizer.js';
@@ -26,7 +27,7 @@ export async function runPrompt(channel:TextBasedChannel|null,threadId:string,pr
  const storageEnabled=storage.isEnabled(contextId);const projectPath=storage.getWorkspace(contextId);const configuredProjectPath=dataStore.getChannelProjectPath(parentChannelId);let worktreeMapping=storageEnabled?dataStore.getWorktreeMapping(contextId):undefined;
  if(storageEnabled&&!worktreeMapping){const projectAlias=dataStore.getChannelBinding(parentChannelId);if(projectAlias&&dataStore.getProjectAutoWorktree(projectAlias)&&configuredProjectPath){try{const branchName=worktreeManager.sanitizeBranchName(`auto/${contextId.slice(0,8)}-${Date.now()}`);const worktreePath=await worktreeManager.createWorktree(configuredProjectPath,branchName);const worktreePathForEmbed=worktreePath;const newMapping={threadId:contextId,branchName,worktreePath:worktreePathForEmbed,projectPath:configuredProjectPath,description:prompt.slice(0,50)+(prompt.length>50?'...':''),createdAt:Date.now()};dataStore.setWorktreeMapping(newMapping);worktreeMapping=newMapping;if(channel){const embed=new EmbedBuilder().setTitle(`🌳 Auto-Worktree: ${branchName}`).setDescription('Automatically created for this session').addFields({name:'Branch',value:branchName,inline:true},{name:'Path',value:worktreePathForEmbed,inline:true}).setColor(0x2ecc71);await(channel as any).send({embeds:[embed]});}}catch(error){console.error('Auto-worktree creation failed:',error)}}}
  const effectivePath=storageEnabled?(worktreeMapping?.worktreePath??projectPath):projectPath;
- const configuredModel=dataStore.getChannelModel(parentChannelId);const preferredModel=configuredModel||getDefaultModel();
+ const configuredModel=dataStore.getChannelModel(parentChannelId);let preferredModel=configuredModel||getDefaultModel();
  console.log(`[model] Channel ${parentChannelId}: ${configuredModel||'(none)'}${configuredModel?'':' -> '+(preferredModel??'(OpenCode default)')}`);
  try{if(channel)await(channel as any).sendTyping()}catch{}
  let port:number;let sessionId:string;let accumulatedText='';let promptSent=false;let hasSessionError=false;let responseHandled=false;let runningIndicator:Message|null=null;let runningIndicatorInterval:NodeJS.Timeout|null=null;let sseClient:SSEClient|null=null;
@@ -39,7 +40,7 @@ export async function runPrompt(channel:TextBasedChannel|null,threadId:string,pr
   // the selected personality into that workspace before spawning the server.
   const agent=await personalityAgent.syncEffectiveAgent(botId,userId,guildId,effectivePath);
   console.log(`[personality] Bot ${botId}: ${agent??'(default OpenCode agent)'}`);
-  await new Promise<void>(r=>setTimeout(r,2000));await startRunningIndicator();port=await serveManager.spawnServe(effectivePath,preferredModel,storageEnabled);await serveManager.waitForReady(port,30000,effectivePath,preferredModel,storageEnabled);const settings=dataStore.getQueueSettings(contextId);if(settings.freshContext){sessionManager.clearSessionForThread(contextId);dataStore.updateQueueSettings(contextId,{freshContext:false});}sessionId=await sessionManager.ensureSessionForThread(contextId,effectivePath,port);
+  await new Promise<void>(r=>setTimeout(r,2000));await startRunningIndicator();port=await serveManager.spawnServe(effectivePath,preferredModel,storageEnabled);await serveManager.waitForReady(port,30000,effectivePath,preferredModel,storageEnabled);await refreshModelCatalog();if(preferredModel&&!resolveCatalogModel(preferredModel)){if(configuredModel){await sendOutput("⚠️ The selected model `"+configuredModel+"` is not available in this OpenCode server. Use `/model refresh` and choose a listed model.");await cleanup();return;}console.warn("[model] Default model "+preferredModel+" is not available; using the OpenCode server default instead.");preferredModel=undefined;}const settings=dataStore.getQueueSettings(contextId);if(settings.freshContext){sessionManager.clearSessionForThread(contextId);dataStore.updateQueueSettings(contextId,{freshContext:false});}sessionId=await sessionManager.ensureSessionForThread(contextId,effectivePath,port);
   sseClient=new SSEClient();const sseReady=new Promise<void>((resolve,reject)=>{let settled=false;const timeout=setTimeout(()=>{if(!settled){settled=true;reject(new Error('Timed out waiting for OpenCode SSE connection'))}},10000);sseClient!.onConnected(()=>{if(!settled){settled=true;clearTimeout(timeout);resolve()}});sseClient!.onError(error=>{if(!settled){settled=true;clearTimeout(timeout);reject(error)}})});sessionManager.setSseClient(contextId,sseClient);
   let activeAssistantMessageID = "";
   sseClient.onPartUpdated(part=>{
