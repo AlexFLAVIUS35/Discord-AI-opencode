@@ -2,10 +2,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 describe("serverAuth", () => {
   const originalPassword = process.env.OPENCODE_SERVER_PASSWORD;
+  const originalOpenCodePassword = process.env.OPENCODE_PASSWORD;
   const originalUsername = process.env.OPENCODE_SERVER_USERNAME;
 
   beforeEach(() => {
     delete process.env.OPENCODE_SERVER_PASSWORD;
+    delete process.env.OPENCODE_PASSWORD;
     delete process.env.OPENCODE_SERVER_USERNAME;
     vi.resetModules();
   });
@@ -14,12 +16,15 @@ describe("serverAuth", () => {
     if (originalPassword === undefined)
       delete process.env.OPENCODE_SERVER_PASSWORD;
     else process.env.OPENCODE_SERVER_PASSWORD = originalPassword;
+    if (originalOpenCodePassword === undefined)
+      delete process.env.OPENCODE_PASSWORD;
+    else process.env.OPENCODE_PASSWORD = originalOpenCodePassword;
     if (originalUsername === undefined)
       delete process.env.OPENCODE_SERVER_USERNAME;
     else process.env.OPENCODE_SERVER_USERNAME = originalUsername;
   });
 
-  describe("when OPENCODE_SERVER_PASSWORD is not set (current behavior)", () => {
+  describe("when no OpenCode server password is set", () => {
     it("reports auth disabled", async () => {
       const mod = await import("../services/serverAuth.js");
       expect(mod.isAuthEnabled()).toBe(false);
@@ -38,13 +43,46 @@ describe("serverAuth", () => {
       const mod = await import("../services/serverAuth.js");
       expect(() =>
         mod.assertNotAuthError(401, "Failed to create session"),
-      ).toThrow(/OPENCODE_SERVER_PASSWORD is not set/i);
+      ).toThrow(/no password is configured/i);
     });
 
     it("treats an empty OPENCODE_SERVER_PASSWORD as disabled", async () => {
       process.env.OPENCODE_SERVER_PASSWORD = "";
       const mod = await import("../services/serverAuth.js");
       expect(mod.isAuthEnabled()).toBe(false);
+    });
+  });
+
+  describe("when OPENCODE_PASSWORD is set (OpenCode 2.x)", () => {
+    beforeEach(() => {
+      process.env.OPENCODE_PASSWORD = "v2-secret";
+    });
+
+    it("uses the OpenCode 2.x password for Basic auth", async () => {
+      const mod = await import("../services/serverAuth.js");
+      const expected = Buffer.from("opencode:v2-secret").toString("base64");
+      expect(mod.isAuthEnabled()).toBe(true);
+      expect(mod.getAuthToken()).toBe(expected);
+      expect(mod.getAuthHeaders()).toEqual({ Authorization: `Basic ${expected}` });
+    });
+
+    it("prefers OPENCODE_PASSWORD over the legacy variable", async () => {
+      process.env.OPENCODE_SERVER_PASSWORD = "legacy-secret";
+      const mod = await import("../services/serverAuth.js");
+      const expected = Buffer.from("opencode:v2-secret").toString("base64");
+      expect(mod.getAuthToken()).toBe(expected);
+    });
+  });
+
+  describe("ensureServerPassword", () => {
+    it("generates one password and makes it available to auth headers", async () => {
+      const mod = await import("../services/serverAuth.js");
+      const password = mod.ensureServerPassword();
+      expect(password).toMatch(/^[A-Za-z0-9_-]{40,}$/);
+      expect(process.env.OPENCODE_PASSWORD).toBe(password);
+      const expected = Buffer.from(`opencode:${password}`).toString("base64");
+      expect(mod.getAuthHeaders()).toEqual({ Authorization: `Basic ${expected}` });
+      expect(mod.ensureServerPassword()).toBe(password);
     });
   });
 

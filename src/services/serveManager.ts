@@ -4,7 +4,7 @@ import { Server } from "node:net";
 import { delimiter, join } from "node:path";
 import type { ServeInstance } from "../types/index.js";
 import { getPortConfig } from "./configStore.js";
-import { getAuthHeaders, isAuthEnabled } from "./serverAuth.js";
+import { ensureServerPassword, getAuthHeaders, isAuthEnabled } from "./serverAuth.js";
 
 const DEFAULT_PORT_MIN = 14097;
 const DEFAULT_PORT_MAX = 14200;
@@ -111,8 +111,10 @@ export async function spawnServe(projectPath: string, _model?: string, storageEn
   // Do not rewrite OPENCODE_CONFIG_CONTENT. OpenCode must receive the user's
   // complete provider configuration unchanged so /api/model can expose the
   // complete catalog (Mimo, 302ai, Google, and every other configured provider).
+  const serverPassword = ensureServerPassword();
   const env: NodeJS.ProcessEnv = {
     ...process.env,
+    OPENCODE_PASSWORD: serverPassword,
     OPENCODE_ENABLE_EXA: "1",
   };
   const command = resolveOpencodeCommand(env);
@@ -147,20 +149,52 @@ export async function spawnServe(projectPath: string, _model?: string, storageEn
 
   let stderrBuffer = "";
   let stdoutBuffer = "";
+  let stdoutPending = "";
+  let stderrPending = "";
 
-  child.stdout?.on("data", (data) => {
-    const text = data.toString();
-    stdoutBuffer = (stdoutBuffer + text).slice(-2000);
-    console.log(`[opencode stdout] ${text.trim()}`);
-  });
+  const redactSensitiveOutput = (value: string): string => {
+    let safe = value.replace(/(server password)\\s+\\S+/gi, "$1 [REDACTED]");
+    for (const secret of [serverPassword, process.env.OPENCODE_PASSWORD, process.env.OPENCODE_SERVER_PASSWORD]) {
+      if (secret) safe = safe.split(secret).join("[REDACTED]");
+    }
+    return safe;
+  };
 
-  child.stderr?.on("data", (data) => {
-    const text = data.toString();
-    stderrBuffer = (stderrBuffer + text).slice(-2000);
-    console.error(`[opencode stderr] ${text.trim()}`);
-  });
+  const logOutputLine = (stream: "stdout" | "stderr", line: string): void => {
+    const safe = redactSensitiveOutput(line);
+    if (stream === "stdout") {
+      stdoutBuffer = (stdoutBuffer + safe + "\\n").slice(-2000);
+      if (safe.trim()) console.log(`[opencode stdout] ${safe.trim()}`);
+    } else {
+      stderrBuffer = (stderrBuffer + safe + "\\n").slice(-2000);
+      if (safe.trim()) console.error(`[opencode stderr] ${safe.trim()}`);
+    }
+  };
+
+  // Buffer by line so a secret split across multiple stdout/stderr chunks
+  // cannot bypass redaction.
+  const consumeOutput = (stream: "stdout" | "stderr", chunk: string, flush = false): void => {
+    const pending = stream === "stdout" ? stdoutPending : stderrPending;
+    const lines = (pending + chunk).split(/\\r?\\n/);
+    const remainder = lines.pop() ?? "";
+    for (const line of lines) logOutputLine(stream, line);
+    if (flush) {
+      if (remainder) logOutputLine(stream, remainder);
+      if (stream === "stdout") stdoutPending = "";
+      else stderrPending = "";
+    } else if (stream === "stdout") {
+      stdoutPending = remainder;
+    } else {
+      stderrPending = remainder;
+    }
+  };
+
+  child.stdout?.on("data", (data) => consumeOutput("stdout", data.toString()));
+  child.stderr?.on("data", (data) => consumeOutput("stderr", data.toString()));
 
   child.on("exit", (code, signal) => {
+    consumeOutput("stdout", "", true);
+    consumeOutput("stderr", "", true);
     const inst = instances.get(key);
     if (!inst) return;
     inst.exited = true;

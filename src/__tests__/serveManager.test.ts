@@ -53,6 +53,8 @@ describe("serveManager", () => {
     vi.resetAllMocks();
     originalPath = process.env.PATH;
     vi.stubEnv("PATH", "/nonexistent");
+    vi.stubEnv("OPENCODE_PASSWORD", "");
+    vi.stubEnv("OPENCODE_SERVER_PASSWORD", "");
   });
 
   afterEach(() => {
@@ -82,6 +84,29 @@ describe("serveManager", () => {
 
       const spawnOptions = vi.mocked(spawn).mock.calls[0]?.[2];
       expect(spawnOptions).not.toHaveProperty("shell");
+      const childEnv = spawnOptions?.env as NodeJS.ProcessEnv;
+      expect(childEnv.OPENCODE_PASSWORD).toBeTruthy();
+      expect(childEnv.OPENCODE_PASSWORD).toBe(process.env.OPENCODE_PASSWORD);
+    });
+
+    it("redacts the OpenCode server password even when stdout chunks split the line", async () => {
+      process.env.OPENCODE_PASSWORD = "test-server-secret";
+      const mockProc = createMockProcess();
+      vi.mocked(spawn).mockReturnValue(mockProc);
+      const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+      try {
+        await serveManager.spawnServe("/test/redacted-output");
+        mockProc.stdout?.emit("data", Buffer.from("server pass"));
+        mockProc.stdout?.emit("data", Buffer.from("word test-server-secret\\n"));
+
+        expect(logSpy).toHaveBeenCalledWith(
+          "[opencode stdout] server password [REDACTED]",
+        );
+        expect(logSpy.mock.calls.flat().join(" ")).not.toContain("test-server-secret");
+      } finally {
+        logSpy.mockRestore();
+      }
     });
 
     it("should resolve opencode from PATH before spawning", async () => {
@@ -334,6 +359,7 @@ describe("serveManager", () => {
       vi.stubGlobal("fetch", vi.fn());
       vi.useFakeTimers();
       vi.stubEnv("OPENCODE_SERVER_PASSWORD", "");
+      vi.stubEnv("OPENCODE_PASSWORD", "");
       vi.stubEnv("OPENCODE_SERVER_USERNAME", "");
     });
 
@@ -434,11 +460,15 @@ describe("serveManager", () => {
 
     describe("OPENCODE_SERVER_PASSWORD auth", () => {
       const originalPassword = process.env.OPENCODE_SERVER_PASSWORD;
+      const originalOpenCodePassword = process.env.OPENCODE_PASSWORD;
 
       afterEach(() => {
         if (originalPassword === undefined)
           delete process.env.OPENCODE_SERVER_PASSWORD;
         else process.env.OPENCODE_SERVER_PASSWORD = originalPassword;
+        if (originalOpenCodePassword === undefined)
+          delete process.env.OPENCODE_PASSWORD;
+        else process.env.OPENCODE_PASSWORD = originalOpenCodePassword;
       });
 
       it("sends Basic Authorization header to readiness probe when password is set", async () => {

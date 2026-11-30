@@ -38,5 +38,5 @@ RUN mkdir -p /app/data && chown -R nodejs:nodejs /app
 USER nodejs
 
 # Use tini as init process
-ENTRYPOINT ["/sbin/tini", "--"]
+ENTRYPOINT ["/sbin/tini", "-s", "--"]
 CMD ["node", "dist/src/cli.js", "start"]
