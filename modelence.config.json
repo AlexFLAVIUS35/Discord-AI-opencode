@@ -1,0 +1,10 @@
+{
+  "$schema": "https://cloud.modelence.com/schema/modelence.config.json?version=1",
+  "resources": {
+    "bot": {
+      "type": "service",
+      "dockerfile": "Dockerfile",
+      "rollout": "recreate"
+    }
+  }
+}
