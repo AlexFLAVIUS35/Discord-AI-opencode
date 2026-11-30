@@ -58,7 +58,7 @@ function isPortAvailable(port: number): Promise<boolean> {
 
 async function isOrphanedServerRunning(port: number): Promise<boolean> {
   try {
-    await fetch(`http://127.0.0.1:${port}/global/health`, {
+    await fetch(`http://127.0.0.1:${port}/api/info`, {
       headers: getAuthHeaders(),
       signal: AbortSignal.timeout(1000),
     });
@@ -260,7 +260,7 @@ export function stopAll(): void {
 }
 
 export function getAllInstances(): Array<{ key: string; port: number }> {
-  return Array.from(instances.entries()).map(([key, instance]) => ({ key, port: instance.port }));
+  return Array.from(instances.entries()).map(([key, instance]) => ({ key, port: instance.port, directory: key.slice(0, key.lastIndexOf(":")) }));
 }
 
 export function getInstanceState(
