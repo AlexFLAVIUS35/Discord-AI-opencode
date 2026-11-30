@@ -349,7 +349,7 @@ describe("serveManager", () => {
       await vi.runAllTimersAsync();
 
       await expect(promise).resolves.toBeUndefined();
-      expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:14097/global/health", {
+      expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:14097/api/info", {
         headers: {},
         signal: expect.any(AbortSignal),
       });
@@ -448,7 +448,7 @@ describe("serveManager", () => {
         await expect(promise).resolves.toBeUndefined();
 
         const expected = `Basic ${Buffer.from("opencode:s3cret").toString("base64")}`;
-        expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:14097/global/health", {
+        expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:14097/api/info", {
           headers: { Authorization: expected },
           signal: expect.any(AbortSignal),
         });
