@@ -177,7 +177,33 @@ describe("serveManager", () => {
       const state = serveManager.getInstanceState(projectPath);
       expect(state?.exited).toBe(true);
       expect(state?.exitCode).toBe(1);
+      expect(state?.exitSignal).toBeNull();
       expect(state?.exitError).toContain("opencode command not found");
+    });
+
+    it("should record and log signal-based process termination", async () => {
+      const mockProc = createMockProcess();
+      vi.mocked(spawn).mockReturnValue(mockProc);
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+      const projectPath = "/test/signal-exit";
+      await serveManager.spawnServe(projectPath);
+      mockProc.stderr?.emit("data", Buffer.from("OpenCode crash diagnostic"));
+      mockProc.emit("exit", null, "SIGKILL");
+
+      const state = serveManager.getInstanceState(projectPath);
+      expect(state?.exited).toBe(true);
+      expect(state?.exitCode).toBeNull();
+      expect(state?.exitSignal).toBe("SIGKILL");
+      expect(state?.exitError).toContain("OpenCode crash diagnostic");
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining("exitCode=null signal=SIGKILL"),
+      );
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining("OpenCode crash diagnostic"),
+      );
+
+      errorSpy.mockRestore();
     });
 
     it("should track error message when process fails to spawn", async () => {
