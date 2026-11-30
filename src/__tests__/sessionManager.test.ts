@@ -347,7 +347,11 @@ describe("SessionManager", () => {
       expect(mockFetch).toHaveBeenNthCalledWith(
         2,
         "http://127.0.0.1:4014/api/session",
-        { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ location: { directory: "/path/to/project" } }),
+        },
       );
     });
 
