@@ -109,7 +109,7 @@ export async function spawnServe(projectPath: string, _model?: string, storageEn
   const args = ["serve", "--port", port.toString()];
 
   // Do not rewrite OPENCODE_CONFIG_CONTENT. OpenCode must receive the user's
-  // complete provider configuration unchanged so /provider can expose the
+  // complete provider configuration unchanged so /api/model can expose the
   // complete catalog (Mimo, 302ai, Google, and every other configured provider).
   const env: NodeJS.ProcessEnv = {
     ...process.env,
@@ -210,7 +210,7 @@ export async function waitForReady(
   storageEnabled = false,
 ): Promise<void> {
   const start = Date.now();
-  const url = `http://127.0.0.1:${port}/global/health`;
+  const url = `http://127.0.0.1:${port}/api/info`;
   const key = projectPath ? getInstanceKey(projectPath, storageEnabled) : null;
   let lastStatus: number | null = null;
   let lastError = "";
