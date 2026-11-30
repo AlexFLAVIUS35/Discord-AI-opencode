@@ -160,13 +160,22 @@ export async function spawnServe(projectPath: string, _model?: string, storageEn
     console.error(`[opencode stderr] ${text.trim()}`);
   });
 
-  child.on("exit", (code) => {
+  child.on("exit", (code, signal) => {
     const inst = instances.get(key);
     if (!inst) return;
     inst.exited = true;
     inst.exitCode = code;
-    if (code !== 0 && code !== null) {
-      inst.exitError = stderrBuffer.trim() || stdoutBuffer.trim() || `Process exited with code ${code}`;
+    inst.exitSignal = signal;
+
+    const identity = `pid=${child.pid ?? "unknown"} port=${port} project=${projectPath}`;
+    const status = `exitCode=${code ?? "null"} signal=${signal ?? "none"}`;
+    const output = stderrBuffer.trim() || stdoutBuffer.trim();
+
+    if (code !== 0 || signal !== null) {
+      inst.exitError = output || `OpenCode process exited unexpectedly (${status})`;
+      console.error(`[opencode] Process exited unexpectedly (${identity}; ${status})${output ? `\\n${output}` : ""}`);
+    } else {
+      console.log(`[opencode] Process exited normally (${identity}; ${status})`);
     }
   });
 
@@ -258,12 +267,13 @@ export function getInstanceState(
   projectPath: string,
   _model?: string,
   storageEnabled = false,
-): { exited: boolean; exitCode?: number | null; exitError?: string } | undefined {
+): { exited: boolean; exitCode?: number | null; exitSignal?: NodeJS.Signals | null; exitError?: string } | undefined {
   const instance = instances.get(getInstanceKey(projectPath, storageEnabled));
   if (!instance) return undefined;
   return {
     exited: instance.exited ?? false,
     exitCode: instance.exitCode,
+    exitSignal: instance.exitSignal,
     exitError: instance.exitError,
   };
 }
