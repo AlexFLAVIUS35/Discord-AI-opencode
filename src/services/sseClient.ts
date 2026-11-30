@@ -67,9 +67,8 @@ export class SSEClient {
     }
 
     if (event.type === "session.execution.failed") {
-      const rawError = data.error && typeof data.error === "object"
-        ? data.error as Record<string, unknown>
-        : {};
+      if (!data.error || typeof data.error !== "object") return;
+      const rawError = data.error as Record<string, unknown>;
       const knownErrorNames: SessionErrorInfo["name"][] = [
         "ProviderAuthError",
         "UnknownError",
