@@ -32,6 +32,8 @@ import * as serveManager from "../services/serveManager.js";
 import { getPortConfig } from "../services/configStore.js";
 import { spawn } from "node:child_process";
 
+const defaultOpencodeCommand = process.platform === "win32" ? "opencode.cmd" : "opencode";
+
 const createMockProcess = (): ChildProcess => {
   const proc = new EventEmitter() as ChildProcess;
   Object.defineProperty(proc, "pid", {
@@ -70,7 +72,7 @@ describe("serveManager", () => {
       expect(port).toBeGreaterThanOrEqual(14097);
       expect(port).toBeLessThanOrEqual(14200);
       expect(spawn).toHaveBeenCalledWith(
-        "opencode",
+        defaultOpencodeCommand,
         ["serve", "--port", port.toString()],
         expect.objectContaining({
           cwd: projectPath,
@@ -132,7 +134,7 @@ describe("serveManager", () => {
 
       expect(port).toBe(20000);
       expect(spawn).toHaveBeenCalledWith(
-        "opencode",
+        defaultOpencodeCommand,
         ["serve", "--port", "20000"],
         expect.anything(),
       );

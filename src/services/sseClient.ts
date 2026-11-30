@@ -61,7 +61,7 @@ export class SSEClient {
 
     if (!sessionID) return;
 
-    if (event.type === "session.execution.succeeded" || event.type === "session.execution.interrupted") {
+    if (event.type === "session.idle" || event.type === "session.execution.succeeded" || event.type === "session.execution.interrupted") {
       this.sessionIdleCallbacks.forEach((cb) => cb(sessionID));
       return;
     }
@@ -70,8 +70,17 @@ export class SSEClient {
       const rawError = data.error && typeof data.error === "object"
         ? data.error as Record<string, unknown>
         : {};
+      const knownErrorNames: SessionErrorInfo["name"][] = [
+        "ProviderAuthError",
+        "UnknownError",
+        "MessageOutputLengthError",
+        "MessageAbortedError",
+      ];
+      const errorName = typeof rawError.type === "string" && knownErrorNames.includes(rawError.type as SessionErrorInfo["name"])
+        ? rawError.type as SessionErrorInfo["name"]
+        : "UnknownError";
       const error: SessionErrorInfo = {
-        name: "UnknownError",
+        name: errorName,
         data: {
           message: typeof rawError.message === "string"
             ? rawError.message

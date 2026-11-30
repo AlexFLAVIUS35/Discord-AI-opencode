@@ -54,7 +54,7 @@ describe("SSEClient", () => {
       client.connect("http://127.0.0.1:3000");
 
       expect(MockEventSource).toHaveBeenCalledWith(
-        "http://127.0.0.1:3000/event",
+        "http://127.0.0.1:3000/api/event",
         undefined,
       );
     });
@@ -91,15 +91,14 @@ describe("SSEClient", () => {
 
       const event = {
         data: JSON.stringify({
-          type: "message.part.updated",
-          properties: {
-            part: {
-              type: "text",
-              id: "part-1",
-              sessionID: "session-1",
-              messageID: "msg-1",
-              text: "Hello, world!",
-            },
+          id: "evt-1",
+          created: 1,
+          type: "session.text.delta",
+          data: {
+            sessionID: "session-1",
+            assistantMessageID: "msg-1",
+            ordinal: 0,
+            delta: "Hello, world!",
           },
         }),
       };
@@ -126,14 +125,12 @@ describe("SSEClient", () => {
 
       const event = {
         data: JSON.stringify({
-          type: "message.part.updated",
-          properties: {
-            part: {
-              type: "tool",
-              id: "part-1",
-              sessionID: "session-1",
-              messageID: "msg-1",
-            },
+          id: "evt-2",
+          created: 2,
+          type: "session.tool.called",
+          data: {
+            sessionID: "session-1",
+            tool: "bash",
           },
         }),
       };
@@ -155,8 +152,10 @@ describe("SSEClient", () => {
 
       const event = {
         data: JSON.stringify({
+          id: "evt-3",
+          created: 3,
           type: "other.event",
-          properties: {},
+          data: {},
         }),
       };
 
@@ -179,8 +178,10 @@ describe("SSEClient", () => {
 
       const event = {
         data: JSON.stringify({
+          id: "evt-4",
+          created: 4,
           type: "session.idle",
-          properties: {
+          data: {
             sessionID: "session-1",
           },
         }),
@@ -203,8 +204,10 @@ describe("SSEClient", () => {
 
       const event = {
         data: JSON.stringify({
+          id: "evt-3",
+          created: 3,
           type: "other.event",
-          properties: {},
+          data: {},
         }),
       };
 
@@ -215,7 +218,7 @@ describe("SSEClient", () => {
   });
 
   describe("onSessionError", () => {
-    it("should trigger callback for session.error events with ProviderAuthError", () => {
+    it("should trigger callback for session.execution.failed events with ProviderAuthError", () => {
       const callback = vi.fn();
       client.connect("http://127.0.0.1:3000");
       client.onSessionError(callback);
@@ -227,15 +230,14 @@ describe("SSEClient", () => {
 
       const event = {
         data: JSON.stringify({
-          type: "session.error",
-          properties: {
+          id: "evt-5",
+          created: 5,
+          type: "session.execution.failed",
+          data: {
             sessionID: "session-1",
             error: {
-              name: "ProviderAuthError",
-              data: {
-                message: "Invalid model ID",
-                providerID: "ollama",
-              },
+              type: "ProviderAuthError",
+              message: "Invalid model ID",
             },
           },
         }),
@@ -247,12 +249,12 @@ describe("SSEClient", () => {
         name: "ProviderAuthError",
         data: {
           message: "Invalid model ID",
-          providerID: "ollama",
+          providerID: undefined,
         },
       });
     });
 
-    it("should trigger callback for session.error events with UnknownError", () => {
+    it("should trigger callback for session.execution.failed events with UnknownError", () => {
       const callback = vi.fn();
       client.connect("http://127.0.0.1:3000");
       client.onSessionError(callback);
@@ -264,14 +266,14 @@ describe("SSEClient", () => {
 
       const event = {
         data: JSON.stringify({
-          type: "session.error",
-          properties: {
+          id: "evt-6",
+          created: 6,
+          type: "session.execution.failed",
+          data: {
             sessionID: "session-2",
             error: {
-              name: "UnknownError",
-              data: {
-                message: "Rate limit exceeded",
-              },
+              type: "ProviderRequestError",
+              message: "Rate limit exceeded",
             },
           },
         }),
@@ -299,8 +301,10 @@ describe("SSEClient", () => {
 
       const event = {
         data: JSON.stringify({
-          type: "session.error",
-          properties: {
+          id: "evt-7",
+          created: 7,
+          type: "session.execution.failed",
+          data: {
             sessionID: "session-1",
           },
         }),
@@ -323,8 +327,10 @@ describe("SSEClient", () => {
 
       const event = {
         data: JSON.stringify({
+          id: "evt-4",
+          created: 4,
           type: "session.idle",
-          properties: {
+          data: {
             sessionID: "session-1",
           },
         }),
@@ -392,7 +398,7 @@ describe("SSEClient", () => {
       client.connect("http://127.0.0.1:3000");
 
       expect(MockEventSource).toHaveBeenCalledWith(
-        "http://127.0.0.1:3000/event",
+        "http://127.0.0.1:3000/api/event",
         undefined,
       );
     });
@@ -403,7 +409,7 @@ describe("SSEClient", () => {
       client.connect("http://127.0.0.1:3000");
 
       expect(MockEventSource).toHaveBeenCalledWith(
-        "http://127.0.0.1:3000/event",
+        "http://127.0.0.1:3000/api/event",
         expect.objectContaining({ fetch: expect.any(Function) }),
       );
 
@@ -416,7 +422,7 @@ describe("SSEClient", () => {
         .fn()
         .mockResolvedValue({ ok: true } as Response);
       vi.stubGlobal("fetch", underlyingFetch);
-      await init.fetch("http://127.0.0.1:3000/event", { method: "GET" });
+      await init.fetch("http://127.0.0.1:3000/api/event", { method: "GET" });
       vi.unstubAllGlobals();
 
       const expected = `Basic ${Buffer.from("opencode:s3cret").toString("base64")}`;
@@ -440,7 +446,7 @@ describe("SSEClient", () => {
         .fn()
         .mockResolvedValue({ ok: true } as Response);
       vi.stubGlobal("fetch", underlyingFetch);
-      await init.fetch("http://127.0.0.1:3000/event", {});
+      await init.fetch("http://127.0.0.1:3000/api/event", {});
       vi.unstubAllGlobals();
 
       const expected = `Basic ${Buffer.from("alice:s3cret").toString("base64")}`;
