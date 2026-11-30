@@ -7,7 +7,11 @@
       "healthCheck": {
         "type": "none"
       },
-      "rollout": "recreate"
+      "rollout": "recreate",
+      "stopTimeout": 15
+    },
+    "db": {
+      "type": "mongodb"
     }
   }
 }

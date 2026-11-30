@@ -1,29 +1,23 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { existsSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { readState, writeState } from './persistence/index.js';
 
 interface StorageState {
   enabled: boolean;
   path?: string;
 }
 
-const CONFIG_DIR = join(homedir(), '.remote-opencode');
-const STATE_FILE = join(CONFIG_DIR, 'storage.json');
+type StorageMap = Record<string, StorageState>;
+
 const CHAT_ROOT = join(tmpdir(), 'discord-opencode-chat');
 
-function load(): Record<string, StorageState> {
-  if (!existsSync(CONFIG_DIR)) mkdirSync(CONFIG_DIR, { recursive: true });
-  if (!existsSync(STATE_FILE)) return {};
-  try {
-    return JSON.parse(readFileSync(STATE_FILE, 'utf8')) as Record<string, StorageState>;
-  } catch {
-    return {};
-  }
+function load(): StorageMap {
+  return readState<StorageMap>('storage', {});
 }
 
-function save(data: Record<string, StorageState>): void {
-  if (!existsSync(CONFIG_DIR)) mkdirSync(CONFIG_DIR, { recursive: true });
-  writeFileSync(STATE_FILE, JSON.stringify(data, null, 2), 'utf8');
+function save(data: StorageMap): void {
+  writeState('storage', data);
 }
 
 export function getDefaultPath(): string {

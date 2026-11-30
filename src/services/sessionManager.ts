@@ -332,7 +332,8 @@ export async function sendPrompt(port: number, sessionId: string, prompt: string
   });
   if (!response.ok) {
     assertNotAuthError(response.status, "Failed to send prompt");
-    throw new Error(`Failed to send prompt: ${response.status} ${response.statusText}`);
+    const body = await response.text().catch(() => "");
+    throw new Error(`Failed to send prompt: ${response.status} ${response.statusText}${body ? ` — ${body}` : ""}`);
   }
 }
 
@@ -341,7 +342,10 @@ export async function validateSession(port: number, sessionId: string): Promise<
     const response = await fetch(`http://127.0.0.1:${port}/session/${sessionId}`, { method: "GET", headers: jsonHeaders() });
     if (!response.ok) assertNotAuthError(response.status, "Failed to validate session");
     return response.ok;
-  } catch { return false; }
+  } catch (error) {
+    if (error instanceof Error && /rejected credentials|requires authentication|OPENCODE_SERVER_PASSWORD/i.test(error.message)) throw error;
+    return false;
+  }
 }
 
 export async function getSessionInfo(port: number, sessionId: string): Promise<SessionInfo | null> {
@@ -353,7 +357,10 @@ export async function getSessionInfo(port: number, sessionId: string): Promise<S
     }
     const data = await response.json();
     return { id: data.id, title: data.title ?? "" };
-  } catch { return null; }
+  } catch (error) {
+    if (error instanceof Error && /rejected credentials|requires authentication|OPENCODE_SERVER_PASSWORD/i.test(error.message)) throw error;
+    return null;
+  }
 }
 
 export interface SessionInfo { id: string; title: string; }
@@ -367,7 +374,10 @@ export async function listSessions(port: number): Promise<SessionInfo[]> {
     }
     const data = await response.json();
     return Array.isArray(data) ? data.map((s: { id: string; title?: string }) => ({ id: s.id, title: s.title ?? "" })) : [];
-  } catch { return []; }
+  } catch (error) {
+    if (error instanceof Error && /rejected credentials|requires authentication|OPENCODE_SERVER_PASSWORD/i.test(error.message)) throw error;
+    return [];
+  }
 }
 
 export async function abortSession(port: number, sessionId: string): Promise<boolean> {
@@ -375,7 +385,10 @@ export async function abortSession(port: number, sessionId: string): Promise<boo
     const response = await fetch(`http://127.0.0.1:${port}/session/${sessionId}/abort`, { method: "POST", headers: getAuthHeaders() });
     if (!response.ok) assertNotAuthError(response.status, "Failed to abort session");
     return response.ok;
-  } catch { return false; }
+  } catch (error) {
+    if (error instanceof Error && /rejected credentials|requires authentication|OPENCODE_SERVER_PASSWORD/i.test(error.message)) throw error;
+    return false;
+  }
 }
 
 export async function deleteSession(port: number, sessionId: string): Promise<boolean> {
@@ -383,7 +396,10 @@ export async function deleteSession(port: number, sessionId: string): Promise<bo
     const response = await fetch(`http://127.0.0.1:${port}/session/${encodeURIComponent(sessionId)}`, { method: "DELETE", headers: getAuthHeaders() });
     if (!response.ok) assertNotAuthError(response.status, "Failed to delete session");
     return response.ok;
-  } catch { return false; }
+  } catch (error) {
+    if (error instanceof Error && /rejected credentials|requires authentication|OPENCODE_SERVER_PASSWORD/i.test(error.message)) throw error;
+    return false;
+  }
 }
 
 export function getSessionForThread(threadId: string): { sessionId: string; projectPath: string; port: number } | undefined {

@@ -1,25 +1,13 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
-
-const CONFIG_DIR = join(homedir(), '.remote-opencode');
-const STATE_FILE = join(CONFIG_DIR, 'activation.json');
+import { readState, writeState } from './persistence/index.js';
 
 type ActivationMap = Record<string, boolean>;
 
 function load(): ActivationMap {
-  if (!existsSync(CONFIG_DIR)) mkdirSync(CONFIG_DIR, { recursive: true });
-  if (!existsSync(STATE_FILE)) return {};
-  try {
-    return JSON.parse(readFileSync(STATE_FILE, 'utf8')) as ActivationMap;
-  } catch {
-    return {};
-  }
+  return readState<ActivationMap>('activation', {});
 }
 
 function save(data: ActivationMap): void {
-  if (!existsSync(CONFIG_DIR)) mkdirSync(CONFIG_DIR, { recursive: true });
-  writeFileSync(STATE_FILE, JSON.stringify(data, null, 2), 'utf8');
+  writeState('activation', data);
 }
 
 export function isActive(channelOrThreadId: string, defaultValue = false): boolean {

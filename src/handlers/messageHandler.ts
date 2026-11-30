@@ -243,6 +243,7 @@ export async function handleMessageCreate(message: Message): Promise<void> {
       const media = hasImageAttachment ? await getMediaAttachments([message]) : [];
       dataStore.addToQueue(conversationId, { prompt, userId: message.author.id, timestamp: Date.now(), media });
     }
+    await safeReact(message, '📥');
     return;
   }
   if (voiceAttachment) {

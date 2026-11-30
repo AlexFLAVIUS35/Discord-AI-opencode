@@ -305,10 +305,13 @@ describe("serveManager", () => {
     beforeEach(() => {
       vi.stubGlobal("fetch", vi.fn());
       vi.useFakeTimers();
+      vi.stubEnv("OPENCODE_SERVER_PASSWORD", "");
+      vi.stubEnv("OPENCODE_SERVER_USERNAME", "");
     });
 
     afterEach(() => {
       vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
       vi.useRealTimers();
     });
 
@@ -320,15 +323,16 @@ describe("serveManager", () => {
       await vi.runAllTimersAsync();
 
       await expect(promise).resolves.toBeUndefined();
-      expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:14097/session", {
+      expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:14097/global/health", {
         headers: {},
+        signal: expect.any(AbortSignal),
       });
     });
 
     it("should retry if fetch fails or returns not ok", async () => {
       vi.mocked(fetch)
         .mockRejectedValueOnce(new Error("Connection refused"))
-        .mockResolvedValueOnce({ ok: false } as Response)
+        .mockResolvedValueOnce({ ok: false, status: 503, statusText: "Service Unavailable" } as Response)
         .mockResolvedValueOnce({ ok: true } as Response);
 
       const promise = serveManager.waitForReady(14097);
@@ -347,7 +351,7 @@ describe("serveManager", () => {
       const promise = serveManager.waitForReady(14097, 1000);
 
       const wrappedPromise = expect(promise).rejects.toThrow(
-        "Service at port 14097 failed to become ready within 1000ms. Check if 'opencode serve' is working correctly.",
+        "Service at port 14097 failed health check within 1000ms",
       );
 
       await vi.advanceTimersByTimeAsync(1500);
@@ -392,7 +396,7 @@ describe("serveManager", () => {
       const promise = serveManager.waitForReady(14097, 1000);
 
       const wrappedPromise = expect(promise).rejects.toThrow(
-        "Service at port 14097 failed to become ready within 1000ms",
+        "Service at port 14097 failed health check within 1000ms",
       );
 
       await vi.advanceTimersByTimeAsync(1500);
@@ -418,8 +422,9 @@ describe("serveManager", () => {
         await expect(promise).resolves.toBeUndefined();
 
         const expected = `Basic ${Buffer.from("opencode:s3cret").toString("base64")}`;
-        expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:14097/session", {
+        expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:14097/global/health", {
           headers: { Authorization: expected },
+          signal: expect.any(AbortSignal),
         });
       });
 
@@ -440,13 +445,14 @@ describe("serveManager", () => {
 
       it("fails fast with a clear error when readiness probe returns 401 and password is unset", async () => {
         vi.useRealTimers();
+        delete process.env.OPENCODE_SERVER_PASSWORD;
         vi.mocked(fetch).mockResolvedValue({
           ok: false,
           status: 401,
         } as Response);
 
         await expect(serveManager.waitForReady(14097, 5000)).rejects.toThrow(
-          /OPENCODE_SERVER_PASSWORD is not set/i,
+          /requires authentication but credentials are not configured/i,
         );
 
         vi.useFakeTimers();

@@ -7,6 +7,7 @@ import * as serveManager from './services/serveManager.js';
 import { initializeProxySupport } from './services/proxySupport.js';
 import { getCachedModels } from './commands/model.js';
 import { deployCommandsForClient } from './setup/deploy.js';
+import { initPersistence, flushPersistence, closePersistence } from './services/persistence/index.js';
 
 const clientOptions = {
   intents: [
@@ -24,6 +25,8 @@ const clientOptions = {
 };
 
 export async function startBot(): Promise<void> {
+  await initPersistence();
+
   const tokens = getBotTokens();
 
   if (tokens.length === 0) {
@@ -33,7 +36,7 @@ export async function startBot(): Promise<void> {
   const clients: Client[] = [];
   let shuttingDown = false;
 
-  function gracefulShutdown(signal: string): void {
+  async function gracefulShutdown(signal: string): Promise<void> {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(pc.yellow(`\n${signal} received. Shutting down ${clients.length} Discord bot(s) gracefully...`));
@@ -41,11 +44,22 @@ export async function startBot(): Promise<void> {
     console.log(pc.dim('All opencode serve instances stopped.'));
     for (const client of clients) client.destroy();
     console.log(pc.dim('All Discord clients destroyed.'));
+    try {
+      await flushPersistence();
+      await closePersistence();
+      console.log(pc.dim('State flushed to persistence backend.'));
+    } catch (error) {
+      console.error(pc.red('Failed to flush persistence on shutdown:'), error);
+    }
     process.exit(0);
   }
 
-  process.once('SIGINT', () => gracefulShutdown('SIGINT'));
-  process.once('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  process.once('SIGINT', () => {
+    void gracefulShutdown('SIGINT');
+  });
+  process.once('SIGTERM', () => {
+    void gracefulShutdown('SIGTERM');
+  });
 
   initializeProxySupport();
 

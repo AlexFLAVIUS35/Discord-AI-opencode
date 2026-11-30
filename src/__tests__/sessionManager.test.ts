@@ -44,6 +44,10 @@ vi.mock("../services/dataStore.js", () => ({
   setThreadSession: dataStoreMock.setThreadSession,
   updateThreadSessionLastUsed: dataStoreMock.updateThreadSessionLastUsed,
   clearThreadSession: dataStoreMock.clearThreadSession,
+  getModelCatalog: vi.fn(() => []),
+  setModelCatalog: vi.fn(),
+  getChannelModel: vi.fn(() => undefined),
+  setChannelModel: vi.fn(),
 }));
 
 import {

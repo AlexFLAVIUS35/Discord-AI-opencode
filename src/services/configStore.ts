@@ -1,6 +1,13 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync, chmodSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
+import {
+  getPersistenceBackendName,
+  isPersistenceInitialized,
+  readState,
+  writeState,
+  type ConfigMeta,
+} from './persistence/index.js';
 
 export interface BotConfig {
   discordToken: string;
@@ -50,13 +57,17 @@ function loadEnvFile(): void {
   }
 }
 
-export function getConfigDir(): string {
-  return CONFIG_DIR;
+/**
+ * Non-secret config (ports + allowlist) is persisted through the state layer
+ * when MongoDB is active. Secrets (bot credentials, OpenAI key) always stay
+ * in the local config.json / .env and are never written to the database.
+ */
+function useRemoteConfigMeta(): boolean {
+  return isPersistenceInitialized() && getPersistenceBackendName() === 'mongo';
 }
 
-export function loadConfig(): AppConfig {
+function readLocalConfig(): AppConfig {
   ensureConfigDir();
-  loadEnvFile();
   if (!existsSync(CONFIG_FILE)) return {};
   try {
     return JSON.parse(readFileSync(CONFIG_FILE, 'utf-8')) as AppConfig;
@@ -65,9 +76,24 @@ export function loadConfig(): AppConfig {
   }
 }
 
-export function saveConfig(config: AppConfig): void {
+function writeLocalConfig(config: AppConfig): void {
   ensureConfigDir();
   writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2), { encoding: 'utf-8', mode: 0o600 });
+}
+
+export function getConfigDir(): string {
+  return CONFIG_DIR;
+}
+
+export function loadConfig(): AppConfig {
+  ensureConfigDir();
+  loadEnvFile();
+  return readLocalConfig();
+}
+
+export function saveConfig(config: AppConfig): void {
+  ensureConfigDir();
+  writeLocalConfig(config);
 }
 
 export function getBotTokens(): string[] {
@@ -81,7 +107,7 @@ export function getBotTokens(): string[] {
     .filter((entry): entry is { key: string; index: number; token: string } => entry !== null)
     .sort((a, b) => a.index - b.index || a.key.localeCompare(b.key));
 
-  if (numbered.length > 0) return numbered.map(entry => entry.token);
+  if (numbered.length > 0) return numbered.map((entry) => entry.token);
 
   const legacyToken = process.env.DISCORD_TOKEN || loadConfig().bot?.discordToken;
   return legacyToken?.trim() ? [legacyToken.trim()] : [];
@@ -120,10 +146,18 @@ export function removeBotEnvironment(): void {
 }
 
 export function getPortConfig(): PortConfig | undefined {
+  if (useRemoteConfigMeta()) {
+    return readState<ConfigMeta>('configMeta', {}).ports;
+  }
   return loadConfig().ports;
 }
 
 export function setPortConfig(ports: PortConfig): void {
+  if (useRemoteConfigMeta()) {
+    const meta = readState<ConfigMeta>('configMeta', {});
+    writeState('configMeta', { ...meta, ports });
+    return;
+  }
   const config = loadConfig();
   config.ports = ports;
   saveConfig(config);
@@ -140,16 +174,31 @@ export function clearBotConfig(): void {
 }
 
 export function getAllowedUserIds(): string[] {
+  if (useRemoteConfigMeta()) {
+    return readState<ConfigMeta>('configMeta', {}).allowedUserIds ?? [];
+  }
   return loadConfig().allowedUserIds ?? [];
 }
 
 export function setAllowedUserIds(ids: string[]): void {
+  if (useRemoteConfigMeta()) {
+    const meta = readState<ConfigMeta>('configMeta', {});
+    writeState('configMeta', { ...meta, allowedUserIds: ids });
+    return;
+  }
   const config = loadConfig();
   config.allowedUserIds = ids;
   saveConfig(config);
 }
 
 export function addAllowedUserId(id: string): void {
+  if (useRemoteConfigMeta()) {
+    const meta = readState<ConfigMeta>('configMeta', {});
+    const current = meta.allowedUserIds ?? [];
+    if (current.includes(id)) return;
+    writeState('configMeta', { ...meta, allowedUserIds: [...current, id] });
+    return;
+  }
   const config = loadConfig();
   const current = config.allowedUserIds ?? [];
   if (!current.includes(id)) {
@@ -159,11 +208,19 @@ export function addAllowedUserId(id: string): void {
 }
 
 export function removeAllowedUserId(id: string): boolean {
+  if (useRemoteConfigMeta()) {
+    const meta = readState<ConfigMeta>('configMeta', {});
+    const current = meta.allowedUserIds ?? [];
+    if (!current.includes(id)) return false;
+    if (current.length <= 1) return false;
+    writeState('configMeta', { ...meta, allowedUserIds: current.filter((uid) => uid !== id) });
+    return true;
+  }
   const config = loadConfig();
   const current = config.allowedUserIds ?? [];
   if (!current.includes(id)) return false;
   if (current.length <= 1) return false;
-  config.allowedUserIds = current.filter(uid => uid !== id);
+  config.allowedUserIds = current.filter((uid) => uid !== id);
   saveConfig(config);
   return true;
 }
