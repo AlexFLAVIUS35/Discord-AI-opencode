@@ -259,7 +259,7 @@ export function stopAll(): void {
   }
 }
 
-export function getAllInstances(): Array<{ key: string; port: number }> {
+export function getAllInstances(): Array<{ key: string; port: number; directory: string }> {
   return Array.from(instances.entries()).map(([key, instance]) => ({ key, port: instance.port, directory: key.slice(0, key.lastIndexOf(":")) }));
 }
 
