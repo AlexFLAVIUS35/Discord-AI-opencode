@@ -416,11 +416,11 @@ export function setSessionForThread(threadId: string, sessionId: string, project
 
 export async function ensureSessionForThread(threadId: string, projectPath: string, port: number): Promise<string> {
   const existingSession = getSessionForThread(threadId);
-  if (existingSession && existingSession.projectPath === projectPath && existingSession.port === port) {
-    setSessionForThread(threadId, existingSession.sessionId, projectPath, port);
-    return existingSession.sessionId;
-  }
   if (existingSession && existingSession.projectPath === projectPath) {
+    // The port can be reused by a replacement OpenCode process after a container
+    // restart. Validate the session against the live server even when the port
+    // matches, otherwise MongoDB can resurrect a session ID the server no longer
+    // knows about.
     const isValid = await validateSession(port, existingSession.sessionId);
     if (isValid) {
       setSessionForThread(threadId, existingSession.sessionId, projectPath, port);
