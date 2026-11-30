@@ -9,7 +9,7 @@ import * as dataStore from '../services/dataStore.js';
 import type { Command } from './index.js';
 import { sanitizeModel } from '../utils/stringUtils.js';
 import { getAllInstances } from '../services/serveManager.js';
-import { getAuthHeaders } from '../services/serverAuth.js';
+import { assertNotAuthError, getAuthHeaders } from '../services/serverAuth.js';
 
 type ModelInfo = {
   id: string;
@@ -86,10 +86,13 @@ async function readServerCatalog(port: number, directory: string): Promise<Model
       // Preserve the native Google IDs as declared above, but only expose one
       // when this live OpenCode location reports that exact provider/model.
       const nativeGoogleModel = NATIVE_GOOGLE_MODELS.find(entry => entry.id === id);
-      const input = normalizeInput(runtimeModel.capabilities?.input);
+      const runtimeInput = runtimeModel.capabilities?.input;
+      const input = runtimeInput === undefined
+        ? (nativeGoogleModel?.input ?? [])
+        : normalizeInput(runtimeInput);
       models.set(id, {
         id,
-        input: nativeGoogleModel ? input : input,
+        input,
         runtimeProviderID: runtimeModel.providerID,
       });
     }
@@ -146,7 +149,7 @@ export async function refreshModelCatalog(): Promise<ModelInfo[]> {
 
 export function getCachedModels(): string[] {
   ensureCatalogLoaded();
-  return catalog.map(model => model.id);
+  return catalogFresh ? catalog.map(model => model.id) : [];
 }
 
 export function resolveCatalogModel(model: string): { providerID: string; id: string } | null {
