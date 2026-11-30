@@ -19,7 +19,7 @@ FROM node:22-alpine AS production
 
 # Install tini and OpenCode CLI
 RUN apk add --no-cache tini \
-    && npm install -g opencode-ai@1.18.23
+    && npm install -g @opencode/cli@2.4.3
 
 # Create non-root user
 RUN addgroup -g 1001 -S nodejs && \
