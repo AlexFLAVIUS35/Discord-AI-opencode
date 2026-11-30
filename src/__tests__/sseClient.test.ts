@@ -106,7 +106,7 @@ describe("SSEClient", () => {
       messageHandler(event);
 
       expect(callback).toHaveBeenCalledWith({
-        id: "part-1",
+        id: "msg-1:0",
         sessionID: "session-1",
         messageID: "msg-1",
         text: "Hello, world!",
