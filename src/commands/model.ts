@@ -28,8 +28,17 @@ const NATIVE_GOOGLE_MODELS: ReadonlyArray<ModelInfo> = [
   { id: 'google/gemini-2.5-pro', input: ['text'], runtimeProviderID: 'google' },
 ];
 
-let catalog: ModelInfo[] = dataStore.getModelCatalog();
+// Do not read persisted state at module import time: cli.ts imports commands
+// before startBot() awaits initPersistence(), and MongoDB requires async initialization.
+let catalog: ModelInfo[] = [];
+let catalogLoaded = false;
 let refreshPromise: Promise<ModelInfo[]> | undefined;
+
+function ensureCatalogLoaded(): void {
+  if (catalogLoaded) return;
+  catalog = dataStore.getModelCatalog();
+  catalogLoaded = true;
+}
 
 function normalizeInput(value: unknown): string[] {
   if (Array.isArray(value)) return value.filter((item): item is string => typeof item === 'string');
@@ -126,6 +135,7 @@ async function readServerCatalog(port: number): Promise<ModelInfo[]> {
 }
 
 export async function refreshModelCatalog(): Promise<ModelInfo[]> {
+  ensureCatalogLoaded();
   if (refreshPromise) return refreshPromise;
 
   refreshPromise = (async () => {
@@ -165,6 +175,7 @@ export async function refreshModelCatalog(): Promise<ModelInfo[]> {
 }
 
 export function getCachedModels(): string[] {
+  ensureCatalogLoaded();
   return catalog.map(model => model.id);
 }
 
@@ -236,6 +247,7 @@ function autocompleteRank(modelId: string, focused: string): [number, number, st
 }
 
 function getAutocompleteModels(focused: string): ModelInfo[] {
+  ensureCatalogLoaded();
   const query = focused.toLowerCase().trim();
   const autocompleteCatalog = new Map<string, ModelInfo>();
 
