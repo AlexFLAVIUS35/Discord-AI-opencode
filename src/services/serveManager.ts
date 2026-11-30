@@ -173,7 +173,7 @@ export async function spawnServe(projectPath: string, _model?: string, storageEn
 
     if (code !== 0 || signal !== null) {
       inst.exitError = output || `OpenCode process exited unexpectedly (${status})`;
-      console.error(`[opencode] Process exited unexpectedly (${identity}; ${status})${output ? `\\n${output}` : ""}`);
+      console.error(`[opencode] Process exited unexpectedly (${identity}; ${status})${output ? `\n${output}` : ""}`);
     } else {
       console.log(`[opencode] Process exited normally (${identity}; ${status})`);
     }
