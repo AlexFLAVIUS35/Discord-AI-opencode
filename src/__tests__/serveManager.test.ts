@@ -98,7 +98,7 @@ describe("serveManager", () => {
       try {
         await serveManager.spawnServe("/test/redacted-output");
         mockProc.stdout?.emit("data", Buffer.from("server pass"));
-        mockProc.stdout?.emit("data", Buffer.from("word test-server-secret\\n"));
+        mockProc.stdout?.emit("data", Buffer.from("word test-server-secret\n"));
 
         expect(logSpy).toHaveBeenCalledWith(
           "[opencode stdout] server password [REDACTED]",

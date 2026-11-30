@@ -153,7 +153,7 @@ export async function spawnServe(projectPath: string, _model?: string, storageEn
   let stderrPending = "";
 
   const redactSensitiveOutput = (value: string): string => {
-    let safe = value.replace(/(server password)\\s+\\S+/gi, "$1 [REDACTED]");
+    let safe = value.replace(/(server password)\s+\S+/gi, "$1 [REDACTED]");
     for (const secret of [serverPassword, process.env.OPENCODE_PASSWORD, process.env.OPENCODE_SERVER_PASSWORD]) {
       if (secret) safe = safe.split(secret).join("[REDACTED]");
     }
@@ -163,10 +163,10 @@ export async function spawnServe(projectPath: string, _model?: string, storageEn
   const logOutputLine = (stream: "stdout" | "stderr", line: string): void => {
     const safe = redactSensitiveOutput(line);
     if (stream === "stdout") {
-      stdoutBuffer = (stdoutBuffer + safe + "\\n").slice(-2000);
+      stdoutBuffer = (stdoutBuffer + safe + "\n").slice(-2000);
       if (safe.trim()) console.log(`[opencode stdout] ${safe.trim()}`);
     } else {
-      stderrBuffer = (stderrBuffer + safe + "\\n").slice(-2000);
+      stderrBuffer = (stderrBuffer + safe + "\n").slice(-2000);
       if (safe.trim()) console.error(`[opencode stderr] ${safe.trim()}`);
     }
   };
@@ -175,7 +175,7 @@ export async function spawnServe(projectPath: string, _model?: string, storageEn
   // cannot bypass redaction.
   const consumeOutput = (stream: "stdout" | "stderr", chunk: string, flush = false): void => {
     const pending = stream === "stdout" ? stdoutPending : stderrPending;
-    const lines = (pending + chunk).split(/\\r?\\n/);
+    const lines = (pending + chunk).split(/\r?\n/);
     const remainder = lines.pop() ?? "";
     for (const line of lines) logOutputLine(stream, line);
     if (flush) {

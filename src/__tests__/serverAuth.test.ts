@@ -102,11 +102,11 @@ describe("serverAuth", () => {
       });
     });
 
-    it("uses OPENCODE_SERVER_USERNAME when provided", async () => {
-      process.env.OPENCODE_SERVER_USERNAME = "alice";
+    it("uses OpenCode V2's fixed Basic-auth username", async () => {
+      process.env.OPENCODE_SERVER_USERNAME = "legacy-custom-user";
       const mod = await import("../services/serverAuth.js");
 
-      const expected = Buffer.from("alice:s3cret").toString("base64");
+      const expected = Buffer.from("opencode:s3cret").toString("base64");
       expect(mod.getAuthToken()).toBe(expected);
       expect(mod.getAuthHeaders()).toEqual({
         Authorization: `Basic ${expected}`,

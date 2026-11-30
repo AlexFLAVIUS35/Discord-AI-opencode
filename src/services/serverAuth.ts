@@ -26,16 +26,11 @@ export function ensureServerPassword(): string {
   return password;
 }
 
-function getUsername(): string {
-  const user = process.env.OPENCODE_SERVER_USERNAME;
-  return user && user.length > 0 ? user : DEFAULT_USERNAME;
-}
-
 /** Returns the Basic-auth token expected by the local OpenCode server. */
 export function getAuthToken(): string | undefined {
   const pw = getPassword();
   if (!pw) return undefined;
-  return Buffer.from(`${getUsername()}:${pw}`).toString("base64");
+  return Buffer.from(`${DEFAULT_USERNAME}:${pw}`).toString("base64");
 }
 
 /** Returns true when an OpenCode server password is configured. */
