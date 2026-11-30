@@ -32,6 +32,7 @@ const NATIVE_GOOGLE_MODELS: ReadonlyArray<ModelInfo> = [
 // before startBot() awaits initPersistence(), and MongoDB requires async initialization.
 let catalog: ModelInfo[] = [];
 let catalogLoaded = false;
+let catalogFresh = false;
 let refreshPromise: Promise<ModelInfo[]> | undefined;
 
 function ensureCatalogLoaded(): void {
@@ -51,86 +52,54 @@ function normalizeInput(value: unknown): string[] {
   return [];
 }
 
-type ProviderModel = {
-  capabilities?: { input?: unknown };
+type RuntimeModel = {
+  id?: unknown;
   modelID?: unknown;
+  providerID?: unknown;
+  enabled?: unknown;
+  capabilities?: { input?: unknown };
 };
 
-type ProviderEntry = {
-  models?: Record<string, ProviderModel>;
-};
-
-function addProviderModels(
-  target: Map<string, ModelInfo>,
-  providerId: string,
-  models: Record<string, ProviderModel> | undefined,
-  connectedProviders: Set<string>,
-): void {
-  if (!providerId || !models) return;
-
-  for (const [modelId, model] of Object.entries(models)) {
-    const id = sanitizeModel(`${providerId}/${modelId}`);
-    if (!id.includes('/')) continue;
-
-    const runtimeProviderID = connectedProviders.has(providerId) ? providerId : undefined;
-
-    target.set(id, {
-      id,
-      input: normalizeInput(model?.capabilities?.input),
-      runtimeProviderID,
-    });
-  }
-}
-
-function addNativeGoogleModels(target: Map<string, ModelInfo>): void {
-  for (const model of NATIVE_GOOGLE_MODELS) {
-    target.set(model.id, { ...model, input: [...model.input] });
-  }
-}
-
-async function readServerCatalog(port: number): Promise<ModelInfo[]> {
+async function readServerCatalog(port: number, directory: string): Promise<ModelInfo[] | null> {
+  const query = new URLSearchParams({ "location[directory]": directory });
   try {
-    const response = await fetch(`http://127.0.0.1:${port}/provider`, {
+    const response = await fetch(`http://127.0.0.1:${port}/api/model?${query.toString()}`, {
       headers: getAuthHeaders(),
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(10000),
     });
-    if (!response.ok) return [];
+    if (!response.ok) {
+      assertNotAuthError(response.status, "Failed to read OpenCode model catalog");
+      return null;
+    }
 
-    const payload = await response.json() as {
-      all?:
-        | Record<string, ProviderEntry>
-        | Array<{ id?: string; models?: Record<string, ProviderModel> }>;
-      connected?: string[];
-    };
-
-    const connectedProviders = new Set(
-      Array.isArray(payload.connected)
-        ? payload.connected.filter((id): id is string => typeof id === 'string')
-        : [],
-    );
+    const payload = await response.json() as { data?: RuntimeModel[] };
+    if (!Array.isArray(payload.data)) return null;
 
     const models = new Map<string, ModelInfo>();
-    const allProviders: Array<{ id: string; models?: Record<string, ProviderModel> }> = [];
+    for (const runtimeModel of payload.data) {
+      if (runtimeModel.enabled !== true) continue;
+      if (typeof runtimeModel.providerID !== "string" || typeof runtimeModel.modelID !== "string") continue;
 
-    if (Array.isArray(payload.all)) {
-      for (const provider of payload.all) {
-        if (provider.id) allProviders.push({ id: provider.id, models: provider.models });
-      }
-    } else {
-      for (const [providerId, provider] of Object.entries(payload.all ?? {})) {
-        allProviders.push({ id: providerId, models: provider.models });
-      }
+      const id = sanitizeModel(`${runtimeModel.providerID}/${runtimeModel.modelID}`);
+      if (!id.includes("/")) continue;
+
+      // Preserve the native Google IDs as declared above, but only expose one
+      // when this live OpenCode location reports that exact provider/model.
+      const nativeGoogleModel = NATIVE_GOOGLE_MODELS.find(entry => entry.id === id);
+      const input = normalizeInput(runtimeModel.capabilities?.input);
+      models.set(id, {
+        id,
+        input: nativeGoogleModel ? input : input,
+        runtimeProviderID: runtimeModel.providerID,
+      });
     }
-
-    for (const provider of allProviders) {
-      addProviderModels(models, provider.id, provider.models, connectedProviders);
-    }
-
-    addNativeGoogleModels(models);
-
     return [...models.values()];
-  } catch {
-    return [];
+  } catch (error) {
+    if (error instanceof Error && /rejected credentials|requires authentication|OPENCODE_SERVER_PASSWORD/i.test(error.message)) {
+      throw error;
+    }
+    console.warn(`[model] Failed to read V2 model catalog from port ${port} for ${directory}:`, error instanceof Error ? error.message : error);
+    return null;
   }
 }
 
@@ -140,29 +109,30 @@ export async function refreshModelCatalog(): Promise<ModelInfo[]> {
 
   refreshPromise = (async () => {
     const instances = getAllInstances();
-    const providers = await Promise.all(instances.map(instance => readServerCatalog(instance.port)));
+    if (!instances.length) {
+      catalogFresh = false;
+      catalog = [];
+      return catalog;
+    }
+
+    const results = await Promise.all(instances.map(instance => readServerCatalog(instance.port, instance.directory)));
+    const successful = results.filter((result): result is ModelInfo[] => result !== null);
+    if (!successful.length) {
+      catalogFresh = false;
+      catalog = [];
+      return catalog;
+    }
+
     const merged = new Map<string, ModelInfo>();
-
-    for (const model of dataStore.getModelCatalog()) {
-      merged.set(model.id, model);
-    }
-    for (const model of catalog) {
-      merged.set(model.id, model);
-    }
-
-    for (const models of providers) {
+    for (const models of successful) {
       for (const model of models) {
         const existing = merged.get(model.id);
-        if (!existing || model.input.length > existing.input.length || (!existing.runtimeProviderID && model.runtimeProviderID)) {
-          merged.set(model.id, model);
-        }
+        if (!existing || model.input.length > existing.input.length) merged.set(model.id, model);
       }
     }
 
-    // Native Google entries are authoritative and must survive every refresh.
-    addNativeGoogleModels(merged);
-
     catalog = [...merged.values()].sort((a, b) => a.id.localeCompare(b.id));
+    catalogFresh = true;
     dataStore.setModelCatalog(catalog);
     return catalog;
   })();
@@ -179,13 +149,14 @@ export function getCachedModels(): string[] {
   return catalog.map(model => model.id);
 }
 
-export function resolveCatalogModel(model: string): { providerID: string; modelID: string } | null {
+export function resolveCatalogModel(model: string): { providerID: string; id: string } | null {
   const clean = sanitizeModel(model);
+  if (!catalogFresh || !catalog.some(entry => entry.id === clean)) return null;
   const separator = clean.indexOf('/');
   if (separator <= 0 || separator === clean.length - 1) return null;
   return {
     providerID: clean.slice(0, separator),
-    modelID: clean.slice(separator + 1),
+    id: clean.slice(separator + 1),
   };
 }
 
@@ -249,13 +220,8 @@ function autocompleteRank(modelId: string, focused: string): [number, number, st
 function getAutocompleteModels(focused: string): ModelInfo[] {
   ensureCatalogLoaded();
   const query = focused.toLowerCase().trim();
-  const autocompleteCatalog = new Map<string, ModelInfo>();
-
-  // The native catalog is always present for autocomplete, independently of refresh state.
-  for (const model of catalog) autocompleteCatalog.set(model.id, model);
-  for (const model of NATIVE_GOOGLE_MODELS) autocompleteCatalog.set(model.id, model);
-
-  return [...autocompleteCatalog.values()]
+  if (!catalogFresh) return [];
+  return [...catalog]
     .filter(model => {
       if (!query) return true;
       return model.id.toLowerCase().includes(query);
@@ -363,7 +329,7 @@ export const model: Command = {
 
   async autocomplete(interaction: AutocompleteInteraction) {
     const focused = interaction.options.getFocused();
-    if (!catalog.length && !refreshPromise) await refreshModelCatalog();
+    if (!catalogFresh && !refreshPromise) await refreshModelCatalog();
 
     const filtered = getAutocompleteModels(focused);
     try {
