@@ -4,6 +4,9 @@
     "bot": {
       "type": "service",
       "dockerfile": "Dockerfile",
+      "healthCheck": {
+        "type": "none"
+      },
       "rollout": "recreate"
     }
   }
