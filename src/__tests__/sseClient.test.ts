@@ -432,7 +432,7 @@ describe("SSEClient", () => {
       );
     });
 
-    it("uses OPENCODE_SERVER_USERNAME in the Basic token when provided", async () => {
+    it("uses the fixed OpenCode V2 Basic-auth username", async () => {
       process.env.OPENCODE_SERVER_PASSWORD = "s3cret";
       process.env.OPENCODE_SERVER_USERNAME = "alice";
 
@@ -449,7 +449,7 @@ describe("SSEClient", () => {
       await init.fetch("http://127.0.0.1:3000/api/event", {});
       vi.unstubAllGlobals();
 
-      const expected = `Basic ${Buffer.from("alice:s3cret").toString("base64")}`;
+      const expected = `Basic ${Buffer.from("opencode:s3cret").toString("base64")}`;
       const call = underlyingFetch.mock.calls[0] as [string, RequestInit];
       expect((call[1].headers as Record<string, string>).Authorization).toBe(
         expected,

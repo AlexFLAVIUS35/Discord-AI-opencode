@@ -475,7 +475,7 @@ describe("SessionManager", () => {
       );
     });
 
-    it("uses OPENCODE_SERVER_USERNAME in the Basic token when provided", async () => {
+    it("uses the fixed OpenCode V2 Basic-auth username", async () => {
       process.env.OPENCODE_SERVER_PASSWORD = "s3cret";
       process.env.OPENCODE_SERVER_USERNAME = "alice";
       mockFetch.mockResolvedValueOnce({ ok: true, status: 204 });
@@ -483,7 +483,7 @@ describe("SessionManager", () => {
       await sendPrompt(3000, "ses_abc", "hi");
 
       const [, init] = mockFetch.mock.calls[0] as [string, RequestInit];
-      const expected = `Basic ${Buffer.from("alice:s3cret").toString("base64")}`;
+      const expected = `Basic ${Buffer.from("opencode:s3cret").toString("base64")}`;
       expect((init.headers as Record<string, string>).Authorization).toBe(
         expected,
       );
@@ -510,7 +510,7 @@ describe("SessionManager", () => {
       });
 
       await expect(createSession(3000, "/path/to/project")).rejects.toThrow(
-        /OPENCODE_SERVER_PASSWORD is not set/i,
+        /no password is configured/i,
       );
     });
 
