@@ -267,7 +267,7 @@ describe("SessionManager", () => {
       expect(updated?.createdAt).toBe(original?.createdAt);
     });
 
-    it("should create and persist a new session when the stored one is invalid", async () => {
+    it("should create and persist a new session when the stored one is invalid on a different port", async () => {
       setSessionForThread("thread6", "ses_stale", "/path/to/project", 4000);
       const original = dataStoreMock.getThreadSession("thread6");
 
@@ -293,6 +293,58 @@ describe("SessionManager", () => {
       expect(updated?.sessionId).toBe("ses_new");
       expect(updated?.port).toBe(4011);
       expect(updated?.createdAt).toBe(original?.createdAt);
+    });
+
+    it("should reuse a valid stored session when the server port is unchanged", async () => {
+      setSessionForThread("thread_same_port", "ses_valid_same_port", "/path/to/project", 4013);
+      mockFetch.mockResolvedValueOnce({ ok: true });
+
+      const sessionId = await ensureSessionForThread(
+        "thread_same_port",
+        "/path/to/project",
+        4013,
+      );
+
+      expect(sessionId).toBe("ses_valid_same_port");
+      expect(mockFetch).toHaveBeenCalledWith(
+        "http://127.0.0.1:4013/session/ses_valid_same_port",
+        { method: "GET", headers: { "Content-Type": "application/json" } },
+      );
+    });
+
+    it("should replace a stale stored session when a restarted server reuses the same port", async () => {
+      setSessionForThread("thread_restarted", "ses_stale_same_port", "/path/to/project", 4014);
+      mockFetch
+        .mockResolvedValueOnce({
+          ok: false,
+          status: 404,
+          statusText: "Not Found",
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ id: "ses_after_restart" }),
+        });
+
+      const sessionId = await ensureSessionForThread(
+        "thread_restarted",
+        "/path/to/project",
+        4014,
+      );
+
+      const updated = dataStoreMock.getThreadSession("thread_restarted");
+      expect(sessionId).toBe("ses_after_restart");
+      expect(updated?.sessionId).toBe("ses_after_restart");
+      expect(updated?.port).toBe(4014);
+      expect(mockFetch).toHaveBeenNthCalledWith(
+        1,
+        "http://127.0.0.1:4014/session/ses_stale_same_port",
+        { method: "GET", headers: { "Content-Type": "application/json" } },
+      );
+      expect(mockFetch).toHaveBeenNthCalledWith(
+        2,
+        "http://127.0.0.1:4014/session",
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
+      );
     });
 
     it("should create a new session when the stored project path no longer matches", async () => {
