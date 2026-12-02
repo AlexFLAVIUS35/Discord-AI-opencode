@@ -41,10 +41,15 @@ vi.mock('discord.js', () => ({
     GuildMessages: 2,
     MessageContent: 4,
   },
+  Partials: {
+    Channel: 'Channel',
+  },
   Events: {
     ClientReady: 'ready',
     InteractionCreate: 'interactionCreate',
     MessageCreate: 'messageCreate',
+    TypingStart: 'typingStart',
+    Error: 'error',
   },
 }));
 
@@ -54,6 +59,7 @@ vi.mock('../services/configStore.js', () => ({
     clientId: 'client-id',
     guildId: 'guild-id',
   })),
+  getBotTokens: vi.fn(() => ['discord-token']),
 }));
 
 vi.mock('../handlers/interactionHandler.js', () => ({
@@ -62,6 +68,7 @@ vi.mock('../handlers/interactionHandler.js', () => ({
 
 vi.mock('../handlers/messageHandler.js', () => ({
   handleMessageCreate: vi.fn(),
+  handleTypingStart: vi.fn(),
 }));
 
 vi.mock('../services/serveManager.js', () => ({
@@ -76,11 +83,22 @@ vi.mock('../commands/model.js', () => ({
   getCachedModels: vi.fn(),
 }));
 
+vi.mock('../setup/deploy.js', () => ({
+  deployCommandsForClient: vi.fn(),
+}));
+
+vi.mock('../services/persistence/index.js', () => ({
+  initPersistence: vi.fn(async () => {}),
+  flushPersistence: vi.fn(async () => {}),
+  closePersistence: vi.fn(async () => {}),
+}));
+
 describe('startBot', () => {
   beforeEach(() => {
     mocks.order.length = 0;
     vi.clearAllMocks();
     vi.spyOn(process, 'on').mockImplementation(() => process);
+    vi.spyOn(process, 'once').mockImplementation(() => process);
   });
 
   afterEach(() => {

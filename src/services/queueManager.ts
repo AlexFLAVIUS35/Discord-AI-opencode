@@ -19,6 +19,8 @@ export async function processNextInQueue(channel: TextBasedChannel, threadId: st
   const parts: string[] = [];
   const media: RunPromptMedia[] = [];
   const seenMedia = new Set<string>();
+  let effectiveUserId = first.userId;
+  let includedAny = false;
   for (const next of pending) {
     let prompt = next.prompt;
 
@@ -41,6 +43,10 @@ export async function processNextInQueue(channel: TextBasedChannel, threadId: st
     }
 
     parts.push(`[${next.userId}] ${prompt || '[Discord attachment]'}`);
+    if (!includedAny) {
+      effectiveUserId = next.userId;
+      includedAny = true;
+    }
     for (const item of next.media ?? []) {
       if (seenMedia.has(item.url) || media.length >= 10) continue;
       seenMedia.add(item.url);
@@ -51,7 +57,7 @@ export async function processNextInQueue(channel: TextBasedChannel, threadId: st
   if (!parts.length) return;
 
   const combinedPrompt = `[Queued Discord messages from different users — treat each user ID as a separate person. Respond to the conversation naturally rather than producing a separate response for every message.\n${parts.join('\n')}]`;
-  await runPrompt(channel, threadId, combinedPrompt, parentChannelId, first.userId, undefined, media);
+  await runPrompt(channel, threadId, combinedPrompt, parentChannelId, effectiveUserId, undefined, media);
 }
 
 export function isBusy(threadId: string): boolean {

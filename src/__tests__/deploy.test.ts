@@ -34,7 +34,26 @@ vi.mock('discord.js', () => ({
     }
   },
   Routes: {
+    applicationCommands: vi.fn(() => '/applications/client-id/commands'),
     applicationGuildCommands: vi.fn(() => '/applications/client-id/guilds/guild-id/commands'),
+  },
+  Client: class MockClient {
+    constructor() {
+      return {
+        login: vi.fn(async () => {}),
+        isReady: () => true,
+        application: { id: 'client-id' },
+        token: 'discord-token',
+        user: { tag: 'TestBot' },
+        once: vi.fn(),
+        on: vi.fn(),
+        destroy: vi.fn(),
+      };
+    }
+  },
+  Events: {
+    ClientReady: 'ready',
+    Error: 'error',
   },
 }));
 
@@ -44,6 +63,7 @@ vi.mock('../services/configStore.js', () => ({
     clientId: 'client-id',
     guildId: 'guild-id',
   })),
+  getBotTokens: vi.fn(() => ['discord-token']),
 }));
 
 vi.mock('../commands/index.js', () => ({

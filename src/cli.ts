@@ -8,7 +8,8 @@ import { runSetupWizard } from './setup/wizard.js';
 import { deployCommands } from './setup/deploy.js';
 import { undeployCommands } from './setup/undeploy.js';
 import { startBot } from './bot.js';
-import { hasBotConfig, getConfigDir, getAllowedUserIds, addAllowedUserId, removeAllowedUserId, setAllowedUserIds, getOpenAIApiKey, setOpenAIApiKey, removeOpenAIApiKey } from './services/configStore.js';
+import { hasBotConfig, getConfigDir, getAllowedUserIds, addAllowedUserId, removeAllowedUserId, setAllowedUserIds } from './services/configStore.js';
+import { initPersistence, flushPersistence, closePersistence } from './services/persistence/index.js';
 
 const require = createRequire(import.meta.url);
 // In dev mode (src/cli.ts), package.json is one level up.
@@ -22,6 +23,21 @@ const pkg = (() => {
 })();
 
 updateNotifier({ pkg }).notify({ isGlobal: true });
+
+async function withPersistence<T>(fn: () => Promise<T> | T): Promise<T> {
+  await initPersistence();
+  try {
+    return await fn();
+  } finally {
+    try {
+      await flushPersistence();
+      await closePersistence();
+    } catch (error) {
+      console.error(pc.red('Failed to flush pending state writes:'), error);
+      process.exitCode = 1;
+    }
+  }
+}
 
 const program = new Command();
 
@@ -47,7 +63,7 @@ program
   .command('setup')
   .description('Configure the Discord bot')
   .action(async () => {
-    await runSetupWizard();
+    await withPersistence(() => runSetupWizard());
   });
 
 program
@@ -75,30 +91,36 @@ program
   .command('allow')
   .description('Manage allowed Discord users')
   .argument('[userId]', 'Discord user ID to allow')
-  .action((userId?: string) => {
-    if (userId) {
-      addAllowedUserId(userId);
-      console.log(pc.green(`Allowed user ${userId}`));
-      return;
-    }
-    console.log(getAllowedUserIds().join('\n') || pc.dim('No users configured.'));
+  .action(async (userId?: string) => {
+    await withPersistence(() => {
+      if (userId) {
+        addAllowedUserId(userId);
+        console.log(pc.green(`Allowed user ${userId}`));
+        return;
+      }
+      console.log(getAllowedUserIds().join('\n') || pc.dim('No users configured.'));
+    });
   });
 
 program
   .command('disallow')
   .description('Remove a Discord user from the allowlist')
   .argument('<userId>', 'Discord user ID')
-  .action((userId: string) => {
-    removeAllowedUserId(userId);
-    console.log(pc.green(`Removed user ${userId}`));
+  .action(async (userId: string) => {
+    await withPersistence(() => {
+      removeAllowedUserId(userId);
+      console.log(pc.green(`Removed user ${userId}`));
+    });
   });
 
 program
   .command('allow-all')
   .description('Allow all Discord users')
-  .action(() => {
-    setAllowedUserIds([]);
-    console.log(pc.green('Allowlist cleared. All users are allowed.'));
+  .action(async () => {
+    await withPersistence(() => {
+      setAllowedUserIds([]);
+      console.log(pc.green('Allowlist cleared. All users are allowed.'));
+    });
   });
 
 program.parseAsync().catch((error) => {

@@ -243,12 +243,13 @@ export async function handleMessageCreate(message: Message): Promise<void> {
       const media = hasImageAttachment ? await getMediaAttachments([message]) : [];
       dataStore.addToQueue(conversationId, { prompt, userId: message.author.id, timestamp: Date.now(), media });
     }
+    await safeReact(message, '📥');
     return;
   }
   if (voiceAttachment) {
     await safeReact(message, '🎙️');
     try { prompt = await transcribe(voiceAttachment.url, voiceAttachment.size); await safeRemoveReaction(message, '🎙️'); }
-    catch (error) { console.error('[Voice STT] Transcription failed:', error instanceof Error ? error.message : error); await safeReact(message, '❌'); await message.reply({ content: error instanceof Error && error.message === 'AUTH_FAILURE' ? '❌ Transcription failed. Check the voice API key with `/voice status`.' : '❌ Voice transcription failed. Check server logs.' }).catch(() => {}); return; }
+    catch (error) { console.error('[Voice STT] Transcription failed:', error instanceof Error ? error.message : error); await safeReact(message, '❌'); await message.reply({ content: '❌ Local Whisper transcription failed. Please try again; the server logs contain technical details.' }).catch(() => {}); return; }
     if (!prompt.trim()) { await safeReact(message, '❌'); return; }
   }
   if (!voiceAttachment) { scheduleActiveMessage(message, prompt, parentChannelId); return; }

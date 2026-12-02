@@ -32,6 +32,8 @@ import * as serveManager from "../services/serveManager.js";
 import { getPortConfig } from "../services/configStore.js";
 import { spawn } from "node:child_process";
 
+const defaultOpencodeCommand = process.platform === "win32" ? "opencode.cmd" : "opencode";
+
 const createMockProcess = (): ChildProcess => {
   const proc = new EventEmitter() as ChildProcess;
   Object.defineProperty(proc, "pid", {
@@ -51,6 +53,8 @@ describe("serveManager", () => {
     vi.resetAllMocks();
     originalPath = process.env.PATH;
     vi.stubEnv("PATH", "/nonexistent");
+    vi.stubEnv("OPENCODE_PASSWORD", "");
+    vi.stubEnv("OPENCODE_SERVER_PASSWORD", "");
   });
 
   afterEach(() => {
@@ -70,7 +74,7 @@ describe("serveManager", () => {
       expect(port).toBeGreaterThanOrEqual(14097);
       expect(port).toBeLessThanOrEqual(14200);
       expect(spawn).toHaveBeenCalledWith(
-        "opencode",
+        defaultOpencodeCommand,
         ["serve", "--port", port.toString()],
         expect.objectContaining({
           cwd: projectPath,
@@ -80,6 +84,29 @@ describe("serveManager", () => {
 
       const spawnOptions = vi.mocked(spawn).mock.calls[0]?.[2];
       expect(spawnOptions).not.toHaveProperty("shell");
+      const childEnv = spawnOptions?.env as NodeJS.ProcessEnv;
+      expect(childEnv.OPENCODE_PASSWORD).toBeTruthy();
+      expect(childEnv.OPENCODE_PASSWORD).toBe(process.env.OPENCODE_PASSWORD);
+    });
+
+    it("redacts the OpenCode server password even when stdout chunks split the line", async () => {
+      process.env.OPENCODE_PASSWORD = "test-server-secret";
+      const mockProc = createMockProcess();
+      vi.mocked(spawn).mockReturnValue(mockProc);
+      const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+      try {
+        await serveManager.spawnServe("/test/redacted-output");
+        mockProc.stdout?.emit("data", Buffer.from("server pass"));
+        mockProc.stdout?.emit("data", Buffer.from("word test-server-secret\n"));
+
+        expect(logSpy).toHaveBeenCalledWith(
+          "[opencode stdout] server password [REDACTED]",
+        );
+        expect(logSpy.mock.calls.flat().join(" ")).not.toContain("test-server-secret");
+      } finally {
+        logSpy.mockRestore();
+      }
     });
 
     it("should resolve opencode from PATH before spawning", async () => {
@@ -132,7 +159,7 @@ describe("serveManager", () => {
 
       expect(port).toBe(20000);
       expect(spawn).toHaveBeenCalledWith(
-        "opencode",
+        defaultOpencodeCommand,
         ["serve", "--port", "20000"],
         expect.anything(),
       );
@@ -177,7 +204,33 @@ describe("serveManager", () => {
       const state = serveManager.getInstanceState(projectPath);
       expect(state?.exited).toBe(true);
       expect(state?.exitCode).toBe(1);
+      expect(state?.exitSignal).toBeNull();
       expect(state?.exitError).toContain("opencode command not found");
+    });
+
+    it("should record and log signal-based process termination", async () => {
+      const mockProc = createMockProcess();
+      vi.mocked(spawn).mockReturnValue(mockProc);
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+      const projectPath = "/test/signal-exit";
+      await serveManager.spawnServe(projectPath);
+      mockProc.stderr?.emit("data", Buffer.from("OpenCode crash diagnostic"));
+      mockProc.emit("exit", null, "SIGKILL");
+
+      const state = serveManager.getInstanceState(projectPath);
+      expect(state?.exited).toBe(true);
+      expect(state?.exitCode).toBeNull();
+      expect(state?.exitSignal).toBe("SIGKILL");
+      expect(state?.exitError).toContain("OpenCode crash diagnostic");
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining("exitCode=null signal=SIGKILL"),
+      );
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining("OpenCode crash diagnostic"),
+      );
+
+      errorSpy.mockRestore();
     });
 
     it("should track error message when process fails to spawn", async () => {
@@ -305,10 +358,14 @@ describe("serveManager", () => {
     beforeEach(() => {
       vi.stubGlobal("fetch", vi.fn());
       vi.useFakeTimers();
+      vi.stubEnv("OPENCODE_SERVER_PASSWORD", "");
+      vi.stubEnv("OPENCODE_PASSWORD", "");
+      vi.stubEnv("OPENCODE_SERVER_USERNAME", "");
     });
 
     afterEach(() => {
       vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
       vi.useRealTimers();
     });
 
@@ -320,15 +377,16 @@ describe("serveManager", () => {
       await vi.runAllTimersAsync();
 
       await expect(promise).resolves.toBeUndefined();
-      expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:14097/session", {
+      expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:14097/api/info", {
         headers: {},
+        signal: expect.any(AbortSignal),
       });
     });
 
     it("should retry if fetch fails or returns not ok", async () => {
       vi.mocked(fetch)
         .mockRejectedValueOnce(new Error("Connection refused"))
-        .mockResolvedValueOnce({ ok: false } as Response)
+        .mockResolvedValueOnce({ ok: false, status: 503, statusText: "Service Unavailable" } as Response)
         .mockResolvedValueOnce({ ok: true } as Response);
 
       const promise = serveManager.waitForReady(14097);
@@ -347,7 +405,7 @@ describe("serveManager", () => {
       const promise = serveManager.waitForReady(14097, 1000);
 
       const wrappedPromise = expect(promise).rejects.toThrow(
-        "Service at port 14097 failed to become ready within 1000ms. Check if 'opencode serve' is working correctly.",
+        "Service at port 14097 failed health check within 1000ms",
       );
 
       await vi.advanceTimersByTimeAsync(1500);
@@ -392,7 +450,7 @@ describe("serveManager", () => {
       const promise = serveManager.waitForReady(14097, 1000);
 
       const wrappedPromise = expect(promise).rejects.toThrow(
-        "Service at port 14097 failed to become ready within 1000ms",
+        "Service at port 14097 failed health check within 1000ms",
       );
 
       await vi.advanceTimersByTimeAsync(1500);
@@ -402,11 +460,15 @@ describe("serveManager", () => {
 
     describe("OPENCODE_SERVER_PASSWORD auth", () => {
       const originalPassword = process.env.OPENCODE_SERVER_PASSWORD;
+      const originalOpenCodePassword = process.env.OPENCODE_PASSWORD;
 
       afterEach(() => {
         if (originalPassword === undefined)
           delete process.env.OPENCODE_SERVER_PASSWORD;
         else process.env.OPENCODE_SERVER_PASSWORD = originalPassword;
+        if (originalOpenCodePassword === undefined)
+          delete process.env.OPENCODE_PASSWORD;
+        else process.env.OPENCODE_PASSWORD = originalOpenCodePassword;
       });
 
       it("sends Basic Authorization header to readiness probe when password is set", async () => {
@@ -418,8 +480,9 @@ describe("serveManager", () => {
         await expect(promise).resolves.toBeUndefined();
 
         const expected = `Basic ${Buffer.from("opencode:s3cret").toString("base64")}`;
-        expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:14097/session", {
+        expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:14097/api/info", {
           headers: { Authorization: expected },
+          signal: expect.any(AbortSignal),
         });
       });
 
@@ -440,13 +503,14 @@ describe("serveManager", () => {
 
       it("fails fast with a clear error when readiness probe returns 401 and password is unset", async () => {
         vi.useRealTimers();
+        delete process.env.OPENCODE_SERVER_PASSWORD;
         vi.mocked(fetch).mockResolvedValue({
           ok: false,
           status: 401,
         } as Response);
 
         await expect(serveManager.waitForReady(14097, 5000)).rejects.toThrow(
-          /OPENCODE_SERVER_PASSWORD is not set/i,
+          /requires authentication but credentials are not configured/i,
         );
 
         vi.useFakeTimers();

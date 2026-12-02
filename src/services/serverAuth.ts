@@ -1,54 +1,44 @@
-/**
- * Upstream OpenCode server authentication support.
- *
- * Mirrors the behavior of `opencode serve` when the following environment
- * variables are set:
- *   - OPENCODE_SERVER_PASSWORD — enables HTTP Basic auth on the server
- *   - OPENCODE_SERVER_USERNAME — optional, defaults to "opencode"
- *
- * When neither is set, this module is a no-op and existing behavior is
- * preserved. We never introduce our own auth mechanism; we only forward the
- * upstream credentials to the local opencode server so internal requests
- * (session HTTP calls, SSE /event stream, readiness checks) continue to work.
- *
- * This is optional hardening / compatibility for users who already rely on
- * upstream `OPENCODE_SERVER_PASSWORD`. It is not a replacement for the
- * Discord-side allowlist or other access controls.
- */
+import { randomBytes } from "node:crypto";
 
+/**
+ * Authentication for the local OpenCode server.
+ *
+ * OpenCode 2.x uses OPENCODE_PASSWORD for `opencode serve`.
+ * OPENCODE_SERVER_PASSWORD remains supported here as a compatibility alias
+ * for existing deployments that used the older variable.
+ */
 const DEFAULT_USERNAME = "opencode";
 
 function getPassword(): string | undefined {
-  const pw = process.env.OPENCODE_SERVER_PASSWORD;
+  const pw = process.env.OPENCODE_PASSWORD || process.env.OPENCODE_SERVER_PASSWORD;
   return pw && pw.length > 0 ? pw : undefined;
 }
 
-function getUsername(): string {
-  const user = process.env.OPENCODE_SERVER_USERNAME;
-  return user && user.length > 0 ? user : DEFAULT_USERNAME;
+/**
+ * Ensure the bot and the OpenCode child process share a stable password.
+ * If no secret was configured, generate one once for this Node process.
+ * The child receives it as OPENCODE_PASSWORD; API requests use the same value.
+ */
+export function ensureServerPassword(): string {
+  const configured = getPassword();
+  const password = configured ?? randomBytes(32).toString("base64url");
+  process.env.OPENCODE_PASSWORD = password;
+  return password;
 }
 
-/**
- * Returns the base64 encoded `username:password` token expected by the
- * upstream `auth_token` query parameter, or undefined when auth is disabled.
- */
+/** Returns the Basic-auth token expected by the local OpenCode server. */
 export function getAuthToken(): string | undefined {
   const pw = getPassword();
   if (!pw) return undefined;
-  return Buffer.from(`${getUsername()}:${pw}`).toString("base64");
+  return Buffer.from(`${DEFAULT_USERNAME}:${pw}`).toString("base64");
 }
 
-/**
- * Returns true when OPENCODE_SERVER_PASSWORD is set.
- */
+/** Returns true when an OpenCode server password is configured. */
 export function isAuthEnabled(): boolean {
   return getPassword() !== undefined;
 }
 
-/**
- * Returns an object with an `Authorization: Basic <token>` header when auth
- * is enabled, or an empty object otherwise. Safe to spread into fetch headers.
- */
+/** Returns an Authorization header when auth is enabled. */
 export function getAuthHeaders(): Record<string, string> {
   const token = getAuthToken();
   if (!token) return {};
@@ -56,21 +46,19 @@ export function getAuthHeaders(): Record<string, string> {
 }
 
 /**
- * Throws a clear, actionable error when a response indicates an auth
- * misconfiguration so the user does not see a vague connection failure.
+ * Throws a clear error when the OpenCode server rejects an internal request.
  */
 export function assertNotAuthError(status: number, context: string): void {
   if (status !== 401 && status !== 403) return;
   if (isAuthEnabled()) {
     throw new Error(
       `${context}: opencode server rejected credentials (HTTP ${status}). ` +
-        `Check that OPENCODE_SERVER_PASSWORD (and OPENCODE_SERVER_USERNAME if set) ` +
-        `match the values the opencode server was started with.`,
+        `Check OPENCODE_PASSWORD (or legacy OPENCODE_SERVER_PASSWORD) and ` +
+        `ensure it matches the password used by the opencode server.`,
     );
   }
   throw new Error(
     `${context}: opencode server requires authentication (HTTP ${status}) but ` +
-      `OPENCODE_SERVER_PASSWORD is not set in this process. Set it to the same ` +
-      `value the opencode server was started with.`,
+      `no password is configured. The bot will generate one automatically before starting the server.`,
   );
 }

@@ -44,6 +44,10 @@ vi.mock("../services/dataStore.js", () => ({
   setThreadSession: dataStoreMock.setThreadSession,
   updateThreadSessionLastUsed: dataStoreMock.updateThreadSessionLastUsed,
   clearThreadSession: dataStoreMock.clearThreadSession,
+  getModelCatalog: vi.fn(() => []),
+  setModelCatalog: vi.fn(),
+  getChannelModel: vi.fn(() => undefined),
+  setChannelModel: vi.fn(),
 }));
 
 import {
@@ -92,15 +96,15 @@ describe("SessionManager", () => {
       const mockSessionId = "ses_abc123";
       mockFetch.mockResolvedValueOnce({
         ok: true,
-        json: async () => ({ id: mockSessionId, slug: "test-session" }),
+        json: async () => ({ data: { id: mockSessionId, slug: "test-session" } }),
       });
 
-      const sessionId = await createSession(3000);
+      const sessionId = await createSession(3000, "/path/to/project");
 
-      expect(mockFetch).toHaveBeenCalledWith("http://127.0.0.1:3000/session", {
+      expect(mockFetch).toHaveBeenCalledWith("http://127.0.0.1:3000/api/session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: "{}",
+        body: JSON.stringify({ location: { directory: "/path/to/project" } }),
       });
       expect(sessionId).toBe(mockSessionId);
     });
@@ -112,7 +116,7 @@ describe("SessionManager", () => {
         statusText: "Internal Server Error",
       });
 
-      await expect(createSession(3000)).rejects.toThrow(
+      await expect(createSession(3000, "/path/to/project")).rejects.toThrow(
         "Failed to create session: 500 Internal Server Error",
       );
     });
@@ -120,11 +124,11 @@ describe("SessionManager", () => {
     it("should throw error if response is missing id", async () => {
       mockFetch.mockResolvedValueOnce({
         ok: true,
-        json: async () => ({ slug: "test-session" }),
+        json: async () => ({ data: { slug: "test-session" } }),
       });
 
-      await expect(createSession(3000)).rejects.toThrow(
-        "Invalid session response: missing id",
+      await expect(createSession(3000, "/path/to/project")).rejects.toThrow(
+        "Invalid OpenCode v2 session response: missing data.id",
       );
     });
   });
@@ -139,39 +143,38 @@ describe("SessionManager", () => {
       await sendPrompt(3000, "ses_abc123", "Hello OpenCode");
 
       expect(mockFetch).toHaveBeenCalledWith(
-        "http://127.0.0.1:3000/session/ses_abc123/prompt_async",
+        "http://127.0.0.1:3000/api/session/ses_abc123/prompt",
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            parts: [{ type: "text", text: "Hello OpenCode" }],
-          }),
+          body: JSON.stringify({ text: "Hello OpenCode", files: [] }),
         },
       );
     });
 
     it("should include model in payload when provided", async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 204,
-      });
+      mockFetch
+        .mockResolvedValueOnce({ ok: true, status: 204 })
+        .mockResolvedValueOnce({ ok: true, status: 200 });
 
-      await sendPrompt(
-        3000,
-        "ses_abc123",
-        "Hello OpenCode",
-        "llm-proxy/ant_gemini-3-flash",
-      );
+      await sendPrompt(3000, "ses_abc123", "Hello OpenCode", { providerID: "llm-proxy", id: "ant_gemini-3-flash" });
 
-      expect(mockFetch).toHaveBeenCalledWith(
-        "http://127.0.0.1:3000/session/ses_abc123/prompt_async",
+      expect(mockFetch).toHaveBeenNthCalledWith(
+        1,
+        "http://127.0.0.1:3000/api/session/ses_abc123/model",
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            parts: [{ type: "text", text: "Hello OpenCode" }],
-            model: { providerID: "llm-proxy", modelID: "ant_gemini-3-flash" },
-          }),
+          body: JSON.stringify({ model: { providerID: "llm-proxy", id: "ant_gemini-3-flash" } }),
+        },
+      );
+      expect(mockFetch).toHaveBeenNthCalledWith(
+        2,
+        "http://127.0.0.1:3000/api/session/ses_abc123/prompt",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: "Hello OpenCode", files: [] }),
         },
       );
     });
@@ -263,7 +266,7 @@ describe("SessionManager", () => {
       expect(updated?.createdAt).toBe(original?.createdAt);
     });
 
-    it("should create and persist a new session when the stored one is invalid", async () => {
+    it("should create and persist a new session when the stored one is invalid on a different port", async () => {
       setSessionForThread("thread6", "ses_stale", "/path/to/project", 4000);
       const original = dataStoreMock.getThreadSession("thread6");
 
@@ -275,7 +278,7 @@ describe("SessionManager", () => {
         })
         .mockResolvedValueOnce({
           ok: true,
-          json: async () => ({ id: "ses_new" }),
+          json: async () => ({ data: { id: "ses_new" } }),
         });
 
       const sessionId = await ensureSessionForThread(
@@ -291,12 +294,68 @@ describe("SessionManager", () => {
       expect(updated?.createdAt).toBe(original?.createdAt);
     });
 
+    it("should reuse a valid stored session when the server port is unchanged", async () => {
+      setSessionForThread("thread_same_port", "ses_valid_same_port", "/path/to/project", 4013);
+      mockFetch.mockResolvedValueOnce({ ok: true });
+
+      const sessionId = await ensureSessionForThread(
+        "thread_same_port",
+        "/path/to/project",
+        4013,
+      );
+
+      expect(sessionId).toBe("ses_valid_same_port");
+      expect(mockFetch).toHaveBeenCalledWith(
+        "http://127.0.0.1:4013/api/session/ses_valid_same_port",
+        { method: "GET", headers: { "Content-Type": "application/json" } },
+      );
+    });
+
+    it("should replace a stale stored session when a restarted server reuses the same port", async () => {
+      setSessionForThread("thread_restarted", "ses_stale_same_port", "/path/to/project", 4014);
+      mockFetch
+        .mockResolvedValueOnce({
+          ok: false,
+          status: 404,
+          statusText: "Not Found",
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ data: { id: "ses_after_restart" } }),
+        });
+
+      const sessionId = await ensureSessionForThread(
+        "thread_restarted",
+        "/path/to/project",
+        4014,
+      );
+
+      const updated = dataStoreMock.getThreadSession("thread_restarted");
+      expect(sessionId).toBe("ses_after_restart");
+      expect(updated?.sessionId).toBe("ses_after_restart");
+      expect(updated?.port).toBe(4014);
+      expect(mockFetch).toHaveBeenNthCalledWith(
+        1,
+        "http://127.0.0.1:4014/api/session/ses_stale_same_port",
+        { method: "GET", headers: { "Content-Type": "application/json" } },
+      );
+      expect(mockFetch).toHaveBeenNthCalledWith(
+        2,
+        "http://127.0.0.1:4014/api/session",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ location: { directory: "/path/to/project" } }),
+        },
+      );
+    });
+
     it("should create a new session when the stored project path no longer matches", async () => {
       setSessionForThread("thread7", "ses_old", "/path/to/old", 4000);
 
       mockFetch.mockResolvedValueOnce({
         ok: true,
-        json: async () => ({ id: "ses_project_new" }),
+        json: async () => ({ data: { id: "ses_project_new" } }),
       });
 
       const sessionId = await ensureSessionForThread(
@@ -383,10 +442,10 @@ describe("SessionManager", () => {
     it("does not send Authorization header when env is unset (current behavior)", async () => {
       mockFetch.mockResolvedValueOnce({
         ok: true,
-        json: async () => ({ id: "ses_new" }),
+        json: async () => ({ data: { id: "ses_new" } }),
       });
 
-      await createSession(3000);
+      await createSession(3000, "/path/to/project");
 
       const [, init] = mockFetch.mock.calls[0] as [string, RequestInit];
       expect(init.headers).toEqual({ "Content-Type": "application/json" });
@@ -399,10 +458,10 @@ describe("SessionManager", () => {
       process.env.OPENCODE_SERVER_PASSWORD = "s3cret";
       mockFetch.mockResolvedValueOnce({
         ok: true,
-        json: async () => ({ id: "ses_new" }),
+        json: async () => ({ data: { id: "ses_new" } }),
       });
 
-      await createSession(3000);
+      await createSession(3000, "/path/to/project");
 
       const [, init] = mockFetch.mock.calls[0] as [string, RequestInit];
       const expected = `Basic ${Buffer.from("opencode:s3cret").toString("base64")}`;
@@ -411,7 +470,7 @@ describe("SessionManager", () => {
       );
     });
 
-    it("uses OPENCODE_SERVER_USERNAME in the Basic token when provided", async () => {
+    it("uses the fixed OpenCode V2 Basic-auth username", async () => {
       process.env.OPENCODE_SERVER_PASSWORD = "s3cret";
       process.env.OPENCODE_SERVER_USERNAME = "alice";
       mockFetch.mockResolvedValueOnce({ ok: true, status: 204 });
@@ -419,7 +478,7 @@ describe("SessionManager", () => {
       await sendPrompt(3000, "ses_abc", "hi");
 
       const [, init] = mockFetch.mock.calls[0] as [string, RequestInit];
-      const expected = `Basic ${Buffer.from("alice:s3cret").toString("base64")}`;
+      const expected = `Basic ${Buffer.from("opencode:s3cret").toString("base64")}`;
       expect((init.headers as Record<string, string>).Authorization).toBe(
         expected,
       );
@@ -433,7 +492,7 @@ describe("SessionManager", () => {
         statusText: "Unauthorized",
       });
 
-      await expect(createSession(3000)).rejects.toThrow(
+      await expect(createSession(3000, "/path/to/project")).rejects.toThrow(
         /rejected credentials/i,
       );
     });
@@ -445,8 +504,8 @@ describe("SessionManager", () => {
         statusText: "Unauthorized",
       });
 
-      await expect(createSession(3000)).rejects.toThrow(
-        /OPENCODE_SERVER_PASSWORD is not set/i,
+      await expect(createSession(3000, "/path/to/project")).rejects.toThrow(
+        /no password is configured/i,
       );
     });
 

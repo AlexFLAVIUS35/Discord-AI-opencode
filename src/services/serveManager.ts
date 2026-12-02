@@ -4,7 +4,7 @@ import { Server } from "node:net";
 import { delimiter, join } from "node:path";
 import type { ServeInstance } from "../types/index.js";
 import { getPortConfig } from "./configStore.js";
-import { getAuthHeaders, isAuthEnabled } from "./serverAuth.js";
+import { ensureServerPassword, getAuthHeaders, isAuthEnabled } from "./serverAuth.js";
 
 const DEFAULT_PORT_MIN = 14097;
 const DEFAULT_PORT_MAX = 14200;
@@ -58,7 +58,7 @@ function isPortAvailable(port: number): Promise<boolean> {
 
 async function isOrphanedServerRunning(port: number): Promise<boolean> {
   try {
-    await fetch(`http://127.0.0.1:${port}/global/health`, {
+    await fetch(`http://127.0.0.1:${port}/api/info`, {
       headers: getAuthHeaders(),
       signal: AbortSignal.timeout(1000),
     });
@@ -109,10 +109,12 @@ export async function spawnServe(projectPath: string, _model?: string, storageEn
   const args = ["serve", "--port", port.toString()];
 
   // Do not rewrite OPENCODE_CONFIG_CONTENT. OpenCode must receive the user's
-  // complete provider configuration unchanged so /provider can expose the
+  // complete provider configuration unchanged so /api/model can expose the
   // complete catalog (Mimo, 302ai, Google, and every other configured provider).
+  const serverPassword = ensureServerPassword();
   const env: NodeJS.ProcessEnv = {
     ...process.env,
+    OPENCODE_PASSWORD: serverPassword,
     OPENCODE_ENABLE_EXA: "1",
   };
   const command = resolveOpencodeCommand(env);
@@ -147,26 +149,67 @@ export async function spawnServe(projectPath: string, _model?: string, storageEn
 
   let stderrBuffer = "";
   let stdoutBuffer = "";
+  let stdoutPending = "";
+  let stderrPending = "";
 
-  child.stdout?.on("data", (data) => {
-    const text = data.toString();
-    stdoutBuffer = (stdoutBuffer + text).slice(-2000);
-    console.log(`[opencode stdout] ${text.trim()}`);
-  });
+  const redactSensitiveOutput = (value: string): string => {
+    let safe = value.replace(/(server password)\s+\S+/gi, "$1 [REDACTED]");
+    for (const secret of [serverPassword, process.env.OPENCODE_PASSWORD, process.env.OPENCODE_SERVER_PASSWORD]) {
+      if (secret) safe = safe.split(secret).join("[REDACTED]");
+    }
+    return safe;
+  };
 
-  child.stderr?.on("data", (data) => {
-    const text = data.toString();
-    stderrBuffer = (stderrBuffer + text).slice(-2000);
-    console.error(`[opencode stderr] ${text.trim()}`);
-  });
+  const logOutputLine = (stream: "stdout" | "stderr", line: string): void => {
+    const safe = redactSensitiveOutput(line);
+    if (stream === "stdout") {
+      stdoutBuffer = (stdoutBuffer + safe + "\n").slice(-2000);
+      if (safe.trim()) console.log(`[opencode stdout] ${safe.trim()}`);
+    } else {
+      stderrBuffer = (stderrBuffer + safe + "\n").slice(-2000);
+      if (safe.trim()) console.error(`[opencode stderr] ${safe.trim()}`);
+    }
+  };
 
-  child.on("exit", (code) => {
+  // Buffer by line so a secret split across multiple stdout/stderr chunks
+  // cannot bypass redaction.
+  const consumeOutput = (stream: "stdout" | "stderr", chunk: string, flush = false): void => {
+    const pending = stream === "stdout" ? stdoutPending : stderrPending;
+    const lines = (pending + chunk).split(/\r?\n/);
+    const remainder = lines.pop() ?? "";
+    for (const line of lines) logOutputLine(stream, line);
+    if (flush) {
+      if (remainder) logOutputLine(stream, remainder);
+      if (stream === "stdout") stdoutPending = "";
+      else stderrPending = "";
+    } else if (stream === "stdout") {
+      stdoutPending = remainder;
+    } else {
+      stderrPending = remainder;
+    }
+  };
+
+  child.stdout?.on("data", (data) => consumeOutput("stdout", data.toString()));
+  child.stderr?.on("data", (data) => consumeOutput("stderr", data.toString()));
+
+  child.on("exit", (code, signal) => {
+    consumeOutput("stdout", "", true);
+    consumeOutput("stderr", "", true);
     const inst = instances.get(key);
     if (!inst) return;
     inst.exited = true;
     inst.exitCode = code;
-    if (code !== 0 && code !== null) {
-      inst.exitError = stderrBuffer.trim() || stdoutBuffer.trim() || `Process exited with code ${code}`;
+    inst.exitSignal = signal;
+
+    const identity = `pid=${child.pid ?? "unknown"} port=${port} project=${projectPath}`;
+    const status = `exitCode=${code ?? "null"} signal=${signal ?? "none"}`;
+    const output = stderrBuffer.trim() || stdoutBuffer.trim();
+
+    if (code !== 0 || signal !== null) {
+      inst.exitError = output || `OpenCode process exited unexpectedly (${status})`;
+      console.error(`[opencode] Process exited unexpectedly (${identity}; ${status})${output ? `\n${output}` : ""}`);
+    } else {
+      console.log(`[opencode] Process exited normally (${identity}; ${status})`);
     }
   });
 
@@ -201,7 +244,7 @@ export async function waitForReady(
   storageEnabled = false,
 ): Promise<void> {
   const start = Date.now();
-  const url = `http://127.0.0.1:${port}/global/health`;
+  const url = `http://127.0.0.1:${port}/api/info`;
   const key = projectPath ? getInstanceKey(projectPath, storageEnabled) : null;
   let lastStatus: number | null = null;
   let lastError = "";
@@ -250,20 +293,21 @@ export function stopAll(): void {
   }
 }
 
-export function getAllInstances(): Array<{ key: string; port: number }> {
-  return Array.from(instances.entries()).map(([key, instance]) => ({ key, port: instance.port }));
+export function getAllInstances(): Array<{ key: string; port: number; directory: string }> {
+  return Array.from(instances.entries()).map(([key, instance]) => ({ key, port: instance.port, directory: key.slice(0, key.lastIndexOf(":")) }));
 }
 
 export function getInstanceState(
   projectPath: string,
   _model?: string,
   storageEnabled = false,
-): { exited: boolean; exitCode?: number | null; exitError?: string } | undefined {
+): { exited: boolean; exitCode?: number | null; exitSignal?: NodeJS.Signals | null; exitError?: string } | undefined {
   const instance = instances.get(getInstanceKey(projectPath, storageEnabled));
   if (!instance) return undefined;
   return {
     exited: instance.exited ?? false,
     exitCode: instance.exitCode,
+    exitSignal: instance.exitSignal,
     exitError: instance.exitError,
   };
 }

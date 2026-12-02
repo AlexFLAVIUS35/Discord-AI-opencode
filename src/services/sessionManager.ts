@@ -1,6 +1,5 @@
 import type { SSEClient } from "./sseClient.js";
 import * as dataStore from "./dataStore.js";
-import { resolveCatalogModel } from "../commands/model.js";
 import { getAuthHeaders, assertNotAuthError } from "./serverAuth.js";
 import sharp from "sharp";
 
@@ -13,10 +12,12 @@ export function beginExecution(threadId: string): boolean { activeExecutions.add
 export function endExecution(threadId: string): void { activeExecutions.delete(threadId); }
 export function isExecutionActive(threadId: string): boolean { return activeExecutions.has(threadId); }
 
-export async function createSession(port: number): Promise<string> {
-  const response = await fetch(`http://127.0.0.1:${port}/session`, { method: "POST", headers: jsonHeaders(), body: "{}" });
+export async function createSession(port: number, projectPath: string): Promise<string> {
+  const response = await fetch(`http://127.0.0.1:${port}/api/session`, { method: "POST", headers: jsonHeaders(), body: JSON.stringify({ location: { directory: projectPath } }) });
   if (!response.ok) { assertNotAuthError(response.status, "Failed to create session"); throw new Error(`Failed to create session: ${response.status} ${response.statusText}`); }
-  const data = await response.json(); if (!data.id) throw new Error("Invalid session response: missing id"); return data.id;
+  const payload = await response.json() as { data?: { id?: string } };
+  if (!payload.data?.id) throw new Error("Invalid OpenCode v2 session response: missing data.id");
+  return payload.data.id;
 }
 export interface PromptMediaAttachment { url: string; name: string; mime?: string | null; }
 
@@ -292,98 +293,147 @@ function decodeDataUrl(value: string): { bytes: Buffer; mime: string } | null {
   } catch { return null; }
 }
 
-async function mediaParts(attachments: PromptMediaAttachment[]): Promise<{ type: string; mime: string; url: string }[]> {
-  const parts: { type: string; mime: string; url: string }[] = [];
+async function mediaParts(attachments: PromptMediaAttachment[]): Promise<Array<{ uri: string; name: string; source: { type: "inline" } }>> {
+  const files: Array<{ uri: string; name: string; source: { type: "inline" } }> = [];
   for (const attachment of attachments.slice(0, 10)) {
     try {
       const decoded = decodeDataUrl(attachment.url);
-      if (decoded) {
-        parts.push({ type: 'file', mime: decoded.mime, url: attachment.url });
-        continue;
-      }
-      const response = await fetch(attachment.url); if (!response.ok) continue;
-      const contentLength = Number(response.headers.get('content-length') ?? 0); if (contentLength > MAX_MEDIA_BYTES) continue;
-      const bytes = new Uint8Array(await response.arrayBuffer()); if (bytes.byteLength > MAX_MEDIA_BYTES) continue;
-      const mime = attachment.mime || response.headers.get('content-type')?.split(';')[0] || 'application/octet-stream';
+      if (decoded) { files.push({ uri: attachment.url, name: attachment.name, source: { type: "inline" } }); continue; }
+      const response = await fetch(attachment.url);
+      if (!response.ok) continue;
+      const contentLength = Number(response.headers.get("content-length") ?? 0);
+      if (contentLength > MAX_MEDIA_BYTES) continue;
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (bytes.byteLength > MAX_MEDIA_BYTES) continue;
+      const mime = attachment.mime || response.headers.get("content-type")?.split(";")[0] || "application/octet-stream";
       if (!isSupportedImageMime(mime)) continue;
-      parts.push({ type: 'file', mime, url: `data:${mime};base64,${Buffer.from(bytes).toString('base64')}` });
+      files.push({ uri: `data:${mime};base64,${Buffer.from(bytes).toString("base64")}`, name: attachment.name, source: { type: "inline" } });
     } catch (error) {
       console.error(`[Media] Failed to prepare attachment ${attachment.name}:`, error instanceof Error ? error.message : error);
     }
   }
-  return parts;
+  return files;
 }
 
-export async function sendPrompt(port: number, sessionId: string, prompt: string, model?: string, media: PromptMediaAttachment[] = [], agent?: string): Promise<void> {
-  const parts: Array<{ type: string; text?: string; mime?: string; url?: string }> = [];
-  const imageParts = await mediaParts(media);
-  for (const part of imageParts) parts.push(part);
-  parts.push({ type: 'text', text: prompt });
-  const body: Record<string, unknown> = { parts };
+export async function sendPrompt(port: number, sessionId: string, prompt: string, model?: { providerID: string; id: string }, media: PromptMediaAttachment[] = [], agent?: string): Promise<void> {
+  const sessionUrl = `http://127.0.0.1:${port}/api/session/${encodeURIComponent(sessionId)}`;
+
   if (model) {
-    const resolved = resolveCatalogModel(model);
-    if (resolved) body.model = resolved;
+    const switched = await fetch(`${sessionUrl}/model`, {
+      method: "POST",
+      headers: jsonHeaders(),
+      body: JSON.stringify({ model }),
+    });
+    if (!switched.ok) {
+      assertNotAuthError(switched.status, "Failed to select OpenCode model");
+      const details = await switched.text().catch(() => "");
+      throw new Error(`Failed to select OpenCode model: ${switched.status} ${switched.statusText}${details ? ` — ${details}` : ""}`);
+    }
   }
-  if (agent) body.agent = agent;
-  const response = await fetch(`http://127.0.0.1:${port}/session/${encodeURIComponent(sessionId)}/prompt_async`, {
+
+  if (agent) {
+    const switched = await fetch(`${sessionUrl}/agent`, {
+      method: "POST",
+      headers: jsonHeaders(),
+      body: JSON.stringify({ agent }),
+    });
+    if (!switched.ok) {
+      assertNotAuthError(switched.status, "Failed to select OpenCode agent");
+      const details = await switched.text().catch(() => "");
+      throw new Error(`Failed to select OpenCode agent: ${switched.status} ${switched.statusText}${details ? ` — ${details}` : ""}`);
+    }
+  }
+
+  const response = await fetch(`${sessionUrl}/prompt`, {
     method: "POST",
     headers: jsonHeaders(),
-    body: JSON.stringify(body),
+    body: JSON.stringify({ text: prompt, files: await mediaParts(media) }),
   });
   if (!response.ok) {
     assertNotAuthError(response.status, "Failed to send prompt");
-    throw new Error(`Failed to send prompt: ${response.status} ${response.statusText}`);
+    const details = await response.text().catch(() => "");
+    throw new Error(`Failed to send prompt: ${response.status} ${response.statusText}${details ? ` — ${details}` : ""}`);
   }
 }
 
 export async function validateSession(port: number, sessionId: string): Promise<boolean> {
   try {
-    const response = await fetch(`http://127.0.0.1:${port}/session/${sessionId}`, { method: "GET", headers: jsonHeaders() });
+    const response = await fetch(`http://127.0.0.1:${port}/api/session/${encodeURIComponent(sessionId)}`, { method: "GET", headers: jsonHeaders() });
     if (!response.ok) assertNotAuthError(response.status, "Failed to validate session");
     return response.ok;
-  } catch { return false; }
+  } catch (error) {
+    if (error instanceof Error && /rejected credentials|requires authentication|OPENCODE_SERVER_PASSWORD/i.test(error.message)) throw error;
+    return false;
+  }
 }
 
 export async function getSessionInfo(port: number, sessionId: string): Promise<SessionInfo | null> {
   try {
-    const response = await fetch(`http://127.0.0.1:${port}/session/${sessionId}`, { headers: getAuthHeaders() });
+    const response = await fetch(`http://127.0.0.1:${port}/api/session/${encodeURIComponent(sessionId)}`, { headers: getAuthHeaders() });
     if (!response.ok) {
       assertNotAuthError(response.status, "Failed to get session info");
       return null;
     }
-    const data = await response.json();
-    return { id: data.id, title: data.title ?? "" };
-  } catch { return null; }
+    const payload = await response.json() as { data?: { id?: string; title?: string } };
+    if (!payload.data?.id) return null;
+    return { id: payload.data.id, title: payload.data.title ?? "" };
+  } catch (error) {
+    if (error instanceof Error && /rejected credentials|requires authentication|OPENCODE_SERVER_PASSWORD/i.test(error.message)) throw error;
+    return null;
+  }
 }
 
 export interface SessionInfo { id: string; title: string; }
 
 export async function listSessions(port: number): Promise<SessionInfo[]> {
   try {
-    const response = await fetch(`http://127.0.0.1:${port}/session`, { headers: getAuthHeaders() });
+    const response = await fetch(`http://127.0.0.1:${port}/api/session?limit=50`, { headers: getAuthHeaders() });
     if (!response.ok) {
       assertNotAuthError(response.status, "Failed to list sessions");
       return [];
     }
-    const data = await response.json();
-    return Array.isArray(data) ? data.map((s: { id: string; title?: string }) => ({ id: s.id, title: s.title ?? "" })) : [];
-  } catch { return []; }
+    const payload = await response.json() as { data?: Array<{ id: string; title?: string }> };
+    return Array.isArray(payload.data) ? payload.data.map(session => ({ id: session.id, title: session.title ?? "" })) : [];
+  } catch (error) {
+    if (error instanceof Error && /rejected credentials|requires authentication|OPENCODE_SERVER_PASSWORD/i.test(error.message)) throw error;
+    return [];
+  }
 }
 
 export async function abortSession(port: number, sessionId: string): Promise<boolean> {
   try {
-    const response = await fetch(`http://127.0.0.1:${port}/session/${sessionId}/abort`, { method: "POST", headers: getAuthHeaders() });
-    if (!response.ok) assertNotAuthError(response.status, "Failed to abort session");
+    const response = await fetch(`http://127.0.0.1:${port}/api/session/${encodeURIComponent(sessionId)}/interrupt`, { method: "POST", headers: jsonHeaders() });
+    if (!response.ok) assertNotAuthError(response.status, "Failed to interrupt session");
     return response.ok;
-  } catch { return false; }
+  } catch (error) {
+    if (error instanceof Error && /rejected credentials|requires authentication|OPENCODE_SERVER_PASSWORD/i.test(error.message)) throw error;
+    return false;
+  }
 }
 
 export async function deleteSession(port: number, sessionId: string): Promise<boolean> {
   try {
-    const response = await fetch(`http://127.0.0.1:${port}/session/${encodeURIComponent(sessionId)}`, { method: "DELETE", headers: getAuthHeaders() });
+    const response = await fetch(`http://127.0.0.1:${port}/api/session/${encodeURIComponent(sessionId)}`, { method: "DELETE", headers: getAuthHeaders() });
     if (!response.ok) assertNotAuthError(response.status, "Failed to delete session");
     return response.ok;
-  } catch { return false; }
+  } catch (error) {
+    if (error instanceof Error && /rejected credentials|requires authentication|OPENCODE_SERVER_PASSWORD/i.test(error.message)) throw error;
+    return false;
+  }
+}
+
+export async function getLastAssistantText(port: number, sessionId: string): Promise<string> {
+  const response = await fetch(`http://127.0.0.1:${port}/api/session/${encodeURIComponent(sessionId)}/message?limit=20&order=desc&type=assistant`, {
+    headers: getAuthHeaders(),
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!response.ok) {
+    assertNotAuthError(response.status, "Failed to read OpenCode assistant message");
+    throw new Error(`Failed to read OpenCode assistant message: ${response.status} ${response.statusText}`);
+  }
+  const payload = await response.json() as { data?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }> };
+  const latest = payload.data?.find(message => message.type === "assistant");
+  return latest?.content?.filter(part => part.type === "text").map(part => part.text ?? "").join("") ?? "";
 }
 
 export function getSessionForThread(threadId: string): { sessionId: string; projectPath: string; port: number } | undefined {
@@ -400,18 +450,18 @@ export function setSessionForThread(threadId: string, sessionId: string, project
 
 export async function ensureSessionForThread(threadId: string, projectPath: string, port: number): Promise<string> {
   const existingSession = getSessionForThread(threadId);
-  if (existingSession && existingSession.projectPath === projectPath && existingSession.port === port) {
-    setSessionForThread(threadId, existingSession.sessionId, projectPath, port);
-    return existingSession.sessionId;
-  }
   if (existingSession && existingSession.projectPath === projectPath) {
+    // The port can be reused by a replacement OpenCode process after a container
+    // restart. Validate the session against the live server even when the port
+    // matches, otherwise MongoDB can resurrect a session ID the server no longer
+    // knows about.
     const isValid = await validateSession(port, existingSession.sessionId);
     if (isValid) {
       setSessionForThread(threadId, existingSession.sessionId, projectPath, port);
       return existingSession.sessionId;
     }
   }
-  const sessionId = await createSession(port);
+  const sessionId = await createSession(port, projectPath);
   setSessionForThread(threadId, sessionId, projectPath, port);
   return sessionId;
 }

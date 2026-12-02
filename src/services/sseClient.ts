@@ -17,7 +17,7 @@ export class SSEClient {
   private connectedCallbacks: ConnectedCallback[] = [];
 
   connect(baseUrl: string): void {
-    const url = `${baseUrl}/event`;
+    const url = `${baseUrl}/api/event`;
     const authHeaders = getAuthHeaders();
     const init: ConstructorParameters<typeof EventSource>[1] = Object.keys(authHeaders).length > 0
       ? { fetch: (input, fetchInit) => fetch(input, { ...fetchInit, headers: { ...fetchInit?.headers, ...authHeaders } }) }
@@ -41,16 +41,55 @@ export class SSEClient {
   isConnected(): boolean { return this.eventSource !== null && this.eventSource.readyState === EventSource.OPEN; }
 
   private handleMessage(event: SSEEvent): void {
-    if (event.type === "message.part.updated") {
-      const part = (event.properties as any).part;
-      if (part && part.type === "text") this.partUpdatedCallbacks.forEach((cb) => cb({ id: part.id, sessionID: part.sessionID, messageID: part.messageID, text: part.text }));
-    } else if (event.type === "session.idle") {
-      const sessionID = (event.properties as any).sessionID;
-      if (sessionID) this.sessionIdleCallbacks.forEach((cb) => cb(sessionID));
-    } else if (event.type === "session.error") {
-      const sessionID = (event.properties as any).sessionID;
-      const error = (event.properties as any).error as SessionErrorInfo | undefined;
-      if (sessionID && error) this.sessionErrorCallbacks.forEach((cb) => cb(sessionID, error));
+    const data = event.data ?? {};
+    const sessionID = typeof data.sessionID === "string" ? data.sessionID : undefined;
+
+    if (event.type === "session.text.delta") {
+      const delta = typeof data.delta === "string" ? data.delta : "";
+      const messageID = typeof data.assistantMessageID === "string" ? data.assistantMessageID : "assistant";
+      const ordinal = typeof data.ordinal === "number" ? data.ordinal : 0;
+      if (sessionID && delta) {
+        this.partUpdatedCallbacks.forEach((cb) => cb({
+          id: `${messageID}:${ordinal}`,
+          sessionID,
+          messageID,
+          text: delta,
+        }));
+      }
+      return;
+    }
+
+    if (!sessionID) return;
+
+    if (event.type === "session.idle" || event.type === "session.execution.succeeded" || event.type === "session.execution.interrupted") {
+      this.sessionIdleCallbacks.forEach((cb) => cb(sessionID));
+      return;
+    }
+
+    if (event.type === "session.execution.failed") {
+      if (!data.error || typeof data.error !== "object") return;
+      const rawError = data.error as Record<string, unknown>;
+      const knownErrorNames: SessionErrorInfo["name"][] = [
+        "ProviderAuthError",
+        "UnknownError",
+        "MessageOutputLengthError",
+        "MessageAbortedError",
+      ];
+      const errorName = typeof rawError.type === "string" && knownErrorNames.includes(rawError.type as SessionErrorInfo["name"])
+        ? rawError.type as SessionErrorInfo["name"]
+        : "UnknownError";
+      const error: SessionErrorInfo = {
+        name: errorName,
+        data: {
+          message: typeof rawError.message === "string"
+            ? rawError.message
+            : typeof rawError.type === "string"
+              ? rawError.type
+              : "OpenCode execution failed",
+          providerID: typeof rawError.providerID === "string" ? rawError.providerID : undefined,
+        },
+      };
+      this.sessionErrorCallbacks.forEach((cb) => cb(sessionID, error));
     }
   }
   private handleError(error: Error): void { this.errorCallbacks.forEach((cb) => cb(error)); }
