@@ -39,11 +39,6 @@ const dataStoreMock = vi.hoisted(() => {
   };
 });
 
-vi.mock("../commands/model.js", () => ({
-  refreshModelCatalog: vi.fn(async () => []),
-  resolveCatalogModel: vi.fn(() => ({ providerID: "llm-proxy", id: "ant_gemini-3-flash" })),
-}));
-
 vi.mock("../services/dataStore.js", () => ({
   getThreadSession: dataStoreMock.getThreadSession,
   setThreadSession: dataStoreMock.setThreadSession,
@@ -162,7 +157,7 @@ describe("SessionManager", () => {
         .mockResolvedValueOnce({ ok: true, status: 204 })
         .mockResolvedValueOnce({ ok: true, status: 200 });
 
-      await sendPrompt(3000, "ses_abc123", "Hello OpenCode", "llm-proxy/ant_gemini-3-flash");
+      await sendPrompt(3000, "ses_abc123", "Hello OpenCode", { providerID: "llm-proxy", id: "ant_gemini-3-flash" });
 
       expect(mockFetch).toHaveBeenNthCalledWith(
         1,

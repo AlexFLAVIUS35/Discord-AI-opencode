@@ -1,6 +1,5 @@
 import type { SSEClient } from "./sseClient.js";
 import * as dataStore from "./dataStore.js";
-import { refreshModelCatalog, resolveCatalogModel } from "../commands/model.js";
 import { getAuthHeaders, assertNotAuthError } from "./serverAuth.js";
 import sharp from "sharp";
 
@@ -316,17 +315,14 @@ async function mediaParts(attachments: PromptMediaAttachment[]): Promise<Array<{
   return files;
 }
 
-export async function sendPrompt(port: number, sessionId: string, prompt: string, model?: string, media: PromptMediaAttachment[] = [], agent?: string): Promise<void> {
+export async function sendPrompt(port: number, sessionId: string, prompt: string, model?: { providerID: string; id: string }, media: PromptMediaAttachment[] = [], agent?: string): Promise<void> {
   const sessionUrl = `http://127.0.0.1:${port}/api/session/${encodeURIComponent(sessionId)}`;
 
   if (model) {
-    await refreshModelCatalog();
-    const resolved = resolveCatalogModel(model);
-    if (!resolved) throw new Error(`Selected model "${model}" is not available in the live OpenCode v2 model catalog.`);
     const switched = await fetch(`${sessionUrl}/model`, {
       method: "POST",
       headers: jsonHeaders(),
-      body: JSON.stringify({ model: resolved }),
+      body: JSON.stringify({ model }),
     });
     if (!switched.ok) {
       assertNotAuthError(switched.status, "Failed to select OpenCode model");

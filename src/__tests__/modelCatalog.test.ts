@@ -21,7 +21,7 @@ vi.mock("../services/serverAuth.js", () => ({
   assertNotAuthError: mocks.assertNotAuthError,
 }));
 
-import { refreshModelCatalog, resolveCatalogModel } from "../commands/model.js";
+import { refreshModelCatalog, resolveCatalogModel, resolveModelForInstance } from "../commands/model.js";
 
 describe("OpenCode v2 model catalog", () => {
   const mockFetch = vi.fn();
@@ -37,6 +37,7 @@ describe("OpenCode v2 model catalog", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
@@ -66,6 +67,70 @@ describe("OpenCode v2 model catalog", () => {
     expect(resolveCatalogModel("google/gemini-2.5-pro")).toBeNull();
     expect(mockFetch).toHaveBeenCalledWith(
       expect.stringContaining("/api/model?location%5Bdirectory%5D=%2Fworkspace"),
+      expect.objectContaining({ headers: {} }),
+    );
+  });
+
+  it("validates against the exact OpenCode server and directory", async () => {
+    mocks.getAllInstances.mockReturnValue([
+      { key: "/other-workspace:chat", port: 14097, directory: "/other-workspace" },
+      { key: "/workspace-b:chat", port: 14123, directory: "/workspace-b" },
+    ]);
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        data: [
+          { providerID: "opencode", modelID: "mimo-v2.6-flash-free", enabled: true, capabilities: { input: ["text"] } },
+        ],
+      }),
+    });
+
+    await expect(
+      resolveModelForInstance(14123, "/workspace-b", "opencode/mimo-v2.6-flash-free"),
+    ).resolves.toEqual({ providerID: "opencode", id: "mimo-v2.6-flash-free" });
+
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(mockFetch).toHaveBeenCalledWith(
+      expect.stringContaining("http://127.0.0.1:14123/api/model?location%5Bdirectory%5D=%2Fworkspace-b"),
+      expect.objectContaining({ headers: {} }),
+    );
+  });
+
+  it("retries an empty provider catalog until the selected model appears", async () => {
+    vi.useFakeTimers();
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: [] }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: [] }) })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          data: [
+            { providerID: "opencode", modelID: "mimo-v2.6-flash-free", enabled: true, capabilities: { input: ["text"] } },
+          ],
+        }),
+      });
+
+    const pending = resolveModelForInstance(14123, "/workspace-b", "opencode/mimo-v2.6-flash-free");
+    await vi.runAllTimersAsync();
+
+    await expect(pending).resolves.toEqual({ providerID: "opencode", id: "mimo-v2.6-flash-free" });
+    expect(mockFetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("stops after bounded retries when the exact server never reports the model", async () => {
+    vi.useFakeTimers();
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({ data: [] }),
+    });
+
+    const pending = resolveModelForInstance(14123, "/workspace-b", "opencode/mimo-v2.6-flash-free");
+    await vi.runAllTimersAsync();
+
+    await expect(pending).resolves.toBeNull();
+    expect(mockFetch).toHaveBeenCalledTimes(5);
+    expect(mockFetch).toHaveBeenCalledWith(
+      expect.stringContaining("http://127.0.0.1:14123/api/model?location%5Bdirectory%5D=%2Fworkspace-b"),
       expect.objectContaining({ headers: {} }),
     );
   });

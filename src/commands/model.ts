@@ -106,6 +106,43 @@ async function readServerCatalog(port: number, directory: string): Promise<Model
   }
 }
 
+export type ResolvedOpenCodeModel = { providerID: string; id: string };
+
+// /api/info can be ready before OpenCode has finished loading provider models.
+// Retry an incomplete catalog on the exact server used by the current prompt.
+// A null result means the catalog request itself failed and is not retried.
+const MODEL_RESOLUTION_RETRY_DELAYS_MS = [300, 600, 1200, 1800] as const;
+
+export async function resolveModelForInstance(
+  port: number,
+  directory: string,
+  model: string,
+): Promise<ResolvedOpenCodeModel | null> {
+  const clean = sanitizeModel(model);
+  const separator = clean.indexOf("/");
+  if (separator <= 0 || separator === clean.length - 1) return null;
+
+  for (let attempt = 0; attempt <= MODEL_RESOLUTION_RETRY_DELAYS_MS.length; attempt++) {
+    const models = await readServerCatalog(port, directory);
+    // readServerCatalog returns null for request/HTTP/response errors.
+    if (models === null) return null;
+
+    const match = models.find(entry => entry.id === clean);
+    if (match) {
+      return {
+        providerID: match.runtimeProviderID ?? clean.slice(0, separator),
+        id: clean.slice(separator + 1),
+      };
+    }
+
+    if (attempt < MODEL_RESOLUTION_RETRY_DELAYS_MS.length) {
+      await new Promise(resolve => setTimeout(resolve, MODEL_RESOLUTION_RETRY_DELAYS_MS[attempt]));
+    }
+  }
+
+  return null;
+}
+
 export async function refreshModelCatalog(): Promise<ModelInfo[]> {
   ensureCatalogLoaded();
   if (refreshPromise) return refreshPromise;
