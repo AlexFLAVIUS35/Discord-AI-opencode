@@ -169,31 +169,35 @@ describe('messageHandler - voice messages', () => {
       return msg;
     }
 
-    it('should show AUTH_FAILURE message and react with ❌', async () => {
+    it('should show the local Whisper unavailable message and react with ❌', async () => {
       const msg = setupVoiceMessage();
-      vi.mocked(voiceService.transcribe).mockRejectedValue(new Error('AUTH_FAILURE'));
+      vi.mocked(voiceService.transcribe).mockRejectedValue(
+        new Error('Local Whisper is unavailable: the executable or model is missing.'),
+      );
       const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
       await handleMessageCreate(msg);
 
       expect(msg.react).toHaveBeenCalledWith('❌');
       expect(msg.reply).toHaveBeenCalledWith({
-        content: expect.stringContaining('API key'),
+        content: expect.stringContaining('Local Whisper transcription failed'),
       });
       expect(executionService.runPrompt).not.toHaveBeenCalled();
       consoleSpy.mockRestore();
     });
 
-    it('should show generic error message for non-auth failures', async () => {
+    it('should show the local Whisper process failure message and react with ❌', async () => {
       const msg = setupVoiceMessage();
-      vi.mocked(voiceService.transcribe).mockRejectedValue(new Error('Whisper API error (HTTP 500)'));
+      vi.mocked(voiceService.transcribe).mockRejectedValue(
+        new Error('Local Whisper exited with code 1: model failed to load'),
+      );
       const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
       await handleMessageCreate(msg);
 
       expect(msg.react).toHaveBeenCalledWith('❌');
       expect(msg.reply).toHaveBeenCalledWith({
-        content: expect.stringContaining('Voice transcription failed'),
+        content: expect.stringContaining('Local Whisper transcription failed'),
       });
       expect(executionService.runPrompt).not.toHaveBeenCalled();
       consoleSpy.mockRestore();
