@@ -3,6 +3,7 @@ import * as sessionManager from '../services/sessionManager.js';
 import * as serveManager from '../services/serveManager.js';
 import * as dataStore from '../services/dataStore.js';
 import * as worktreeManager from '../services/worktreeManager.js';
+import { resolveModelForInstance } from '../commands/model.js';
 
 export async function handleButton(interaction: ButtonInteraction) {
   const customId = interaction.customId;
@@ -113,8 +114,16 @@ async function handleWorktreePR(interaction: ButtonInteraction, threadId: string
 
     const sessionId = await sessionManager.ensureSessionForThread(threadId, mapping.worktreePath, port);
 
+    let resolvedModel: { providerID: string; id: string } | undefined;
+    if (preferredModel) {
+      resolvedModel = (await resolveModelForInstance(port, mapping.worktreePath, preferredModel)) ?? undefined;
+      if (!resolvedModel) {
+        throw new Error(`The selected model "${preferredModel}" is not available in this OpenCode server. Use /model refresh and choose a listed model.`);
+      }
+    }
+
     const prPrompt = `Create a pull request for the current branch. Include a clear title and description summarizing all changes.`;
-    await sessionManager.sendPrompt(port, sessionId, prPrompt, preferredModel);
+    await sessionManager.sendPrompt(port, sessionId, prPrompt, resolvedModel);
 
     await interaction.editReply({ content: '🚀 PR creation started! Check the thread for progress.' });
   } catch (error) {
