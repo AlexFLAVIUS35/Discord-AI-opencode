@@ -315,7 +315,7 @@ async function mediaParts(attachments: PromptMediaAttachment[]): Promise<Array<{
   return files;
 }
 
-export async function sendPrompt(port: number, sessionId: string, prompt: string, model?: { providerID: string; id: string }, media: PromptMediaAttachment[] = [], agent?: string): Promise<void> {
+export async function sendPrompt(port: number, sessionId: string, prompt: string, model?: { providerID: string; id: string; variant?: string }, media: PromptMediaAttachment[] = [], agent?: string): Promise<void> {
   const sessionUrl = `http://127.0.0.1:${port}/api/session/${encodeURIComponent(sessionId)}`;
 
   if (model) {
