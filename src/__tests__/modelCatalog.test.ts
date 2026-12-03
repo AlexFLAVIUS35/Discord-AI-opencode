@@ -96,6 +96,35 @@ describe("OpenCode v2 model catalog", () => {
     );
   });
 
+  it("selects low effort only when the exact model advertises a low variant", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        data: [
+          { providerID: "openai", modelID: "gpt-chat-test", enabled: true, capabilities: { input: ["text"] }, variants: [{ id: "low" }, { id: "high" }] },
+          { providerID: "google", modelID: "gemini-chat-test", enabled: true, capabilities: { input: ["text"] }, variants: [{ id: "default" }] },
+        ],
+      }),
+    });
+
+    await expect(resolveModelForInstance(14123, "/workspace-b", "openai/gpt-chat-test", "low"))
+      .resolves.toEqual({ providerID: "openai", id: "gpt-chat-test", variant: "low" });
+  });
+
+  it("leaves the model default unchanged when low effort is not advertised", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        data: [
+          { providerID: "google", modelID: "gemini-chat-test", enabled: true, capabilities: { input: ["text"] }, variants: [{ id: "default" }] },
+        ],
+      }),
+    });
+
+    await expect(resolveModelForInstance(14123, "/workspace-b", "google/gemini-chat-test", "low"))
+      .resolves.toEqual({ providerID: "google", id: "gemini-chat-test" });
+  });
+
   it("retries an empty provider catalog until the selected model appears", async () => {
     vi.useFakeTimers();
     mockFetch

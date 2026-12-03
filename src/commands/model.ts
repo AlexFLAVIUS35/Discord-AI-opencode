@@ -15,6 +15,7 @@ type ModelInfo = {
   id: string;
   input: string[];
   runtimeProviderID?: string;
+  variants?: string[];
 };
 
 const NATIVE_GOOGLE_MODELS: ReadonlyArray<ModelInfo> = [
@@ -41,6 +42,20 @@ function ensureCatalogLoaded(): void {
   catalogLoaded = true;
 }
 
+function normalizeVariants(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.flatMap(item => {
+      if (typeof item === 'string') return [item];
+      if (item && typeof item === 'object' && typeof (item as { id?: unknown }).id === 'string') {
+        return [(item as { id: string }).id];
+      }
+      return [];
+    });
+  }
+  if (value && typeof value === 'object') return Object.keys(value);
+  return [];
+}
+
 function normalizeInput(value: unknown): string[] {
   if (Array.isArray(value)) return value.filter((item): item is string => typeof item === 'string');
   if (value && typeof value === 'object') {
@@ -58,6 +73,7 @@ type RuntimeModel = {
   providerID?: unknown;
   enabled?: unknown;
   capabilities?: { input?: unknown };
+  variants?: unknown;
 };
 
 async function readServerCatalog(port: number, directory: string): Promise<ModelInfo[] | null> {
@@ -94,6 +110,7 @@ async function readServerCatalog(port: number, directory: string): Promise<Model
         id,
         input,
         runtimeProviderID: runtimeModel.providerID,
+        variants: normalizeVariants(runtimeModel.variants),
       });
     }
     return [...models.values()];
@@ -106,7 +123,7 @@ async function readServerCatalog(port: number, directory: string): Promise<Model
   }
 }
 
-export type ResolvedOpenCodeModel = { providerID: string; id: string };
+export type ResolvedOpenCodeModel = { providerID: string; id: string; variant?: string };
 
 // /api/info can be ready before OpenCode has finished loading provider models.
 // Retry an incomplete catalog on the exact server used by the current prompt.
@@ -117,6 +134,7 @@ export async function resolveModelForInstance(
   port: number,
   directory: string,
   model: string,
+  preferredVariant?: string,
 ): Promise<ResolvedOpenCodeModel | null> {
   const clean = sanitizeModel(model);
   const separator = clean.indexOf("/");
@@ -132,6 +150,7 @@ export async function resolveModelForInstance(
       return {
         providerID: match.runtimeProviderID ?? clean.slice(0, separator),
         id: clean.slice(separator + 1),
+        ...(preferredVariant && match.variants?.includes(preferredVariant) ? { variant: preferredVariant } : {}),
       };
     }
 

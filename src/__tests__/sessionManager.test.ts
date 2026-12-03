@@ -109,6 +109,24 @@ describe("SessionManager", () => {
       expect(sessionId).toBe(mockSessionId);
     });
 
+    it("should include a selected model variant when provided", async () => {
+      mockFetch
+        .mockResolvedValueOnce({ ok: true, status: 204 })
+        .mockResolvedValueOnce({ ok: true, status: 200 });
+
+      await sendPrompt(3000, "ses_abc123", "Hello", { providerID: "openai", id: "gpt-chat-test", variant: "low" });
+
+      expect(mockFetch).toHaveBeenNthCalledWith(
+        1,
+        "http://127.0.0.1:3000/api/session/ses_abc123/model",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: { providerID: "openai", id: "gpt-chat-test", variant: "low" } }),
+        },
+      );
+    });
+
     it("should throw error if HTTP request fails", async () => {
       mockFetch.mockResolvedValueOnce({
         ok: false,
