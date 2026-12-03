@@ -15,6 +15,7 @@ type ModelInfo = {
   id: string;
   input: string[];
   runtimeProviderID?: string;
+  variants?: string[];
 };
 
 const NATIVE_GOOGLE_MODELS: ReadonlyArray<ModelInfo> = [
@@ -58,6 +59,7 @@ type RuntimeModel = {
   providerID?: unknown;
   enabled?: unknown;
   capabilities?: { input?: unknown };
+  variants?: Array<{ id?: unknown }>;
 };
 
 async function readServerCatalog(port: number, directory: string): Promise<ModelInfo[] | null> {
@@ -90,10 +92,14 @@ async function readServerCatalog(port: number, directory: string): Promise<Model
       const input = runtimeInput === undefined
         ? (nativeGoogleModel?.input ?? [])
         : normalizeInput(runtimeInput);
+      const variants = Array.isArray(runtimeModel.variants)
+        ? runtimeModel.variants.flatMap(variant => typeof variant?.id === "string" ? [variant.id] : [])
+        : [];
       models.set(id, {
         id,
         input,
         runtimeProviderID: runtimeModel.providerID,
+        variants,
       });
     }
     return [...models.values()];
@@ -106,7 +112,7 @@ async function readServerCatalog(port: number, directory: string): Promise<Model
   }
 }
 
-export type ResolvedOpenCodeModel = { providerID: string; id: string };
+export type ResolvedOpenCodeModel = { providerID: string; id: string; variant?: string };
 
 // /api/info can be ready before OpenCode has finished loading provider models.
 // Retry an incomplete catalog on the exact server used by the current prompt.
@@ -117,6 +123,7 @@ export async function resolveModelForInstance(
   port: number,
   directory: string,
   model: string,
+  preferredVariant?: string,
 ): Promise<ResolvedOpenCodeModel | null> {
   const clean = sanitizeModel(model);
   const separator = clean.indexOf("/");
@@ -132,6 +139,7 @@ export async function resolveModelForInstance(
       return {
         providerID: match.runtimeProviderID ?? clean.slice(0, separator),
         id: clean.slice(separator + 1),
+        ...(preferredVariant && match.variants?.includes(preferredVariant) ? { variant: preferredVariant } : {}),
       };
     }
 

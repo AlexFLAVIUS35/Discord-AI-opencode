@@ -96,6 +96,48 @@ describe("OpenCode v2 model catalog", () => {
     );
   });
 
+  it("selects low reasoning only when the exact model exposes that variant", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        data: [
+          {
+            providerID: "openai",
+            modelID: "gpt-test",
+            enabled: true,
+            capabilities: { input: ["text"] },
+            variants: [{ id: "low" }, { id: "high" }],
+          },
+        ],
+      }),
+    });
+
+    await expect(
+      resolveModelForInstance(14123, "/workspace-b", "openai/gpt-test", "low"),
+    ).resolves.toEqual({ providerID: "openai", id: "gpt-test", variant: "low" });
+  });
+
+  it("does not force a reasoning variant that the selected model does not expose", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        data: [
+          {
+            providerID: "google",
+            modelID: "gemini-test",
+            enabled: true,
+            capabilities: { input: ["text"] },
+            variants: [{ id: "default" }, { id: "thinking" }],
+          },
+        ],
+      }),
+    });
+
+    await expect(
+      resolveModelForInstance(14123, "/workspace-b", "google/gemini-test", "low"),
+    ).resolves.toEqual({ providerID: "google", id: "gemini-test" });
+  });
+
   it("retries an empty provider catalog until the selected model appears", async () => {
     vi.useFakeTimers();
     mockFetch
