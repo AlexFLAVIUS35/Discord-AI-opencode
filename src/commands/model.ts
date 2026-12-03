@@ -123,7 +123,7 @@ async function readServerCatalog(port: number, directory: string): Promise<Model
   }
 }
 
-export type ResolvedOpenCodeModel = { providerID: string; id: string };
+export type ResolvedOpenCodeModel = { providerID: string; id: string; variant?: string };
 
 // /api/info can be ready before OpenCode has finished loading provider models.
 // Retry an incomplete catalog on the exact server used by the current prompt.
